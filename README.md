@@ -184,6 +184,18 @@ lift the network guard for every backend.
 - Assistant messages that contain only redacted thinking blocks are kept in the
   history instead of being dropped.
 
+## Protected paths for acceptEdits
+
+Under `acceptEdits`, Write/Edit/NotebookEdit are auto-approved inside the working
+directory. A model-steered edit to anything the host later loads as configuration
+or code (skills, hooks, MCP configuration) would persist past the session. Set
+`agentcore.Options.ProtectedPaths` (also `harness.Input`, `subagent.Config`,
+`coordinator.Config`, `permission.Context`) to a list of absolute paths, or paths
+relative to the working directory; edits to them, or anything beneath them, go to
+the normal approval flow instead. Symlinks are resolved on both sides, so a link
+cannot reach a protected location. Default: none (behaviour unchanged). Entries
+that cannot be resolved are ignored.
+
 ## API key for the CLI
 
 Prefer the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` environment variable. `-api-key-file PATH` (chmod 600) and `-api-key-stdin` (with `-p`) keep the key out of the process list and shell history. `-api-key KEY` still works but prints a warning, because arguments are visible to every local user through `ps` and `/proc/<pid>/cmdline`. Only one source may be given.

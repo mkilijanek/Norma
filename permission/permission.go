@@ -64,6 +64,13 @@ type Context struct {
 	// lies outside the working directory. Credential stores (~/.ssh, ~/.aws,
 	// /proc/*/environ, .env files, ...) need approval regardless of this flag.
 	ConfineReads bool
+	// ProtectedPaths are locations (absolute, or relative to WorkingDir) that
+	// Write/Edit/NotebookEdit never auto-approve under acceptEdits, even inside
+	// the working directory: they go to the normal approval flow. Use it for
+	// anything the host loads as configuration or code (skills, hooks, MCP
+	// configuration), where a model-steered edit would persist past the session.
+	// Symlinks are resolved on both sides.
+	ProtectedPaths []string
 }
 
 // CanUseTool is the host's interactive approval callback (CLI prompt, GUI, or
@@ -115,7 +122,7 @@ func Evaluate(ctx context.Context, req Request) Decision {
 	if matchRule(req.Ctx.Allowed, req.ToolName, false) {
 		return Allowed()
 	}
-	if req.Ctx.Mode == ModeAcceptEdits && editTools[req.ToolName] && editPathAllowed(req.Input, req.Ctx.WorkingDir) {
+	if req.Ctx.Mode == ModeAcceptEdits && editTools[req.ToolName] && editPathAllowed(req.Input, req.Ctx.WorkingDir, req.Ctx.ProtectedPaths) {
 		return Allowed()
 	}
 	// A read of a credential store (or, when confined, anything outside the
