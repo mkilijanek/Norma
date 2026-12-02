@@ -91,6 +91,11 @@ Bash tasks and MCP servers inherit the full process environment by default. To
 keep credentials (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `AWS_*`,
 `SSH_AUTH_SOCK`, ...) away from model-run commands, set
 `NORMA_SCRUB_ENV=secrets`; list exceptions in `NORMA_ENV_ALLOW=NAME1,NAME2`.
+Scrubbing also drops `PGPASSWORD`, `MYSQL_PWD`, `REDISCLI_AUTH` and any variable
+whose *value* is a URL with an embedded password (`DATABASE_URL`, `HTTP_PROXY`
+with `user:pass@`, `*_DSN`, ...), whatever its name. Norma does not isolate tool
+processes itself: run them as an unprivileged user (see `TaskDir`) when the
+model may be steered by untrusted content.
 Variables passed explicitly (task `Env`, MCP `env`) are always kept.
 
 ## WebFetch network guard
