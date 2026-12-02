@@ -2,7 +2,9 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -56,6 +58,12 @@ type ptySession struct {
 	cmd  *exec.Cmd
 	ptmx *os.File
 
+	// r and w are the terminal's output and input: the local PTY master, or the
+	// backend's PTYProcess (remote, which also owns kill and wait).
+	r      io.Reader
+	w      io.Writer
+	remote PTYProcess
+
 	mu       sync.Mutex
 	buf      []byte // raw scrollback (ring, capped)
 	total    int64  // total bytes ever produced (absolute cursor space)
@@ -75,6 +83,15 @@ func (s *ptySession) readCursor() int64 {
 	defer s.mu.Unlock()
 	return s.readCur
 }
+
+// totalBytes is the absolute output position; append advances it under s.mu, so
+// readers outside the lock must come through here.
+func (s *ptySession) totalBytes() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.total
+}
+
 func (s *ptySession) setReadCursor(c int64) {
 	s.mu.Lock()
 	s.readCur = c
@@ -269,8 +286,12 @@ func (m *Manager) reapSessions() {
 func (s *ptySession) kill() {
 	s.mu.Lock()
 	s.state = "closed"
-	ptmx, cmd := s.ptmx, s.cmd
+	ptmx, cmd, remote := s.ptmx, s.cmd, s.remote
 	s.mu.Unlock()
+	if remote != nil {
+		_ = remote.Kill()
+		return
+	}
 	if ptmx != nil {
 		_ = ptmx.Close()
 	}
@@ -301,6 +322,9 @@ func (m *Manager) session(id string) (*ptySession, bool) {
 
 // openSession starts an interactive program in a fresh PTY and begins its read loop.
 func (m *Manager) openSession(command, workDir string, env []string, rows, cols int, mode string, prompt *regexp.Regexp) (*ptySession, error) {
+	if m.backend != nil {
+		return m.openRemoteSession(command, workDir, env, rows, cols, mode, prompt)
+	}
 	if !ptySupported() {
 		return nil, fmt.Errorf("interactive shell (PTY) is not supported on this platform")
 	}
@@ -329,7 +353,7 @@ func (m *Manager) openSession(command, workDir string, env []string, rows, cols 
 
 	s := &ptySession{
 		id: id, command: command, rows: rows, cols: cols, mode: mode, prompt: prompt,
-		cmd: cmd, ptmx: ptmx, state: "running", lastOut: time.Now(),
+		cmd: cmd, ptmx: ptmx, r: ptmx, w: ptmx, state: "running", lastOut: time.Now(),
 		notifyCh: make(chan struct{}, 1), done: make(chan struct{}),
 	}
 	m.sessMu.Lock()
@@ -340,16 +364,71 @@ func (m *Manager) openSession(command, workDir string, env []string, rows, cols 
 	return s, nil
 }
 
+// openRemoteSession opens the PTY through the manager's backend. There is no host
+// fallback: a backend without PTY support, or one that fails, refuses the call.
+func (m *Manager) openRemoteSession(command, workDir string, env []string, rows, cols int, mode string, prompt *regexp.Regexp) (*ptySession, error) {
+	pb, ok := m.backend.(PTYBackend)
+	if !ok {
+		return nil, fmt.Errorf("interactive shell (PTY) is %w: the backend does not implement PTYBackend", ErrBackendUnsupported)
+	}
+	m.reapSessions()
+	if rows <= 0 {
+		rows = sessDefRows
+	}
+	if cols <= 0 {
+		cols = sessDefCols
+	}
+	proc, err := pb.StartPTY(m.rootCtx, PTYSpec{Command: command, Dir: workDir, Env: backendEnv(env), Rows: rows, Cols: cols, MemoryLimit: m.memLimit})
+	if err == nil && proc == nil {
+		err = errors.New("backend returned no process")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("execution backend: %w", err)
+	}
+	m.sessMu.Lock()
+	m.sessSeq++
+	id := fmt.Sprintf("sh_%d", m.sessSeq)
+	m.sessMu.Unlock()
+	s := &ptySession{
+		id: id, command: command, rows: rows, cols: cols, mode: mode, prompt: prompt,
+		r: proc, w: proc, remote: proc, state: "running", lastOut: time.Now(),
+		notifyCh: make(chan struct{}, 1), done: make(chan struct{}),
+	}
+	m.sessMu.Lock()
+	m.sessions[id] = s
+	m.sessMu.Unlock()
+	go m.readLoop(s)
+	return s, nil
+}
+
 func (m *Manager) readLoop(s *ptySession) {
 	b := make([]byte, 32*1024)
 	for {
-		n, err := s.ptmx.Read(b)
+		n, err := s.r.Read(b)
 		if n > 0 {
 			s.append(b[:n])
 		}
 		if err != nil {
 			break
 		}
+	}
+	if s.remote != nil {
+		code, werr := s.remote.Wait()
+		if werr != nil {
+			// Read has failed, so the backend delivers nothing more: record why.
+			s.append([]byte(fmt.Sprintf("\r\n[execution backend error: %v]\r\n", werr)))
+		}
+		s.mu.Lock()
+		if s.state != "closed" {
+			s.state = "exited"
+		}
+		if werr == nil {
+			s.exitCode = &code
+		}
+		s.exitedAt = time.Now()
+		s.mu.Unlock()
+		close(s.done)
+		return
 	}
 	_ = s.cmd.Wait()
 	s.mu.Lock()
@@ -369,7 +448,7 @@ func (m *Manager) readLoop(s *ptySession) {
 // task-notification with the tail, so the model is woken between turns to review it.
 func (m *Manager) dispatchWaiter(s *ptySession, quiet, grace, timeout time.Duration) {
 	by := s.waitComplete(m.rootCtx, quiet, grace, timeout, s.prompt, "")
-	from := s.total - 4096
+	from := s.totalBytes() - 4096
 	if from < 0 {
 		from = 0
 	}
@@ -400,7 +479,7 @@ func (m *Manager) monitorWaiter(s *ptySession, pats []*regexp.Regexp) {
 		case <-m.rootCtx.Done():
 			return
 		case <-s.done:
-			from := s.total - 4096
+			from := s.totalBytes() - 4096
 			if from < 0 {
 				from = 0
 			}

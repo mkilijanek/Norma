@@ -59,6 +59,46 @@ type ExecProcess interface {
 	Kill() error
 }
 
+// PTYBackend is the optional capability of an ExecBackend to run interactive
+// programs on a pseudo-terminal. A backend that does not implement it is refused
+// for the interactive shell tools (shell_open and friends): a PTY is never opened
+// on the host instead.
+type PTYBackend interface {
+	StartPTY(ctx context.Context, spec PTYSpec) (PTYProcess, error)
+}
+
+// PTYSpec describes one interactive command. Command, Dir and Env mean what they
+// do in ExecSpec (Env is the SDK's non-interactive defaults plus ToolContext.Env,
+// never the host environment); MemoryLimit is set under required resource
+// enforcement (see ExecSpec.MemoryLimit).
+type PTYSpec struct {
+	Command     string
+	Dir         string
+	Env         []string
+	Rows, Cols  int
+	MemoryLimit uint64
+}
+
+// PTYProcess is a running interactive command.
+//
+// Ownership and cancellation:
+//   - Read returns the terminal output (stdout and stderr merged, as a PTY does).
+//     It returns an error (io.EOF is fine) once the command has exited and all of
+//     its output has been delivered, and it must return promptly after Kill; the
+//     SDK reads until it fails and only then calls Wait.
+//   - Write sends terminal input and may block only as long as the terminal does.
+//   - Wait returns the exit code once Read has failed. An error means the backend
+//     itself failed; it is appended to the session's output as
+//     "[execution backend error: ...]" and never mapped to a quiet exit.
+//   - Kill terminates the command and everything it started. It is idempotent and
+//     safe to call concurrently with Read, Write and Wait; closing the session,
+//     the manager and the end of the session context all end up in Kill.
+type PTYProcess interface {
+	io.ReadWriter
+	Wait() (exitCode int, err error)
+	Kill() error
+}
+
 // ErrBackendUnsupported is wrapped by errors reporting that a tool cannot run
 // under the configured execution backend yet.
 var ErrBackendUnsupported = errors.New("not supported by the configured execution backend")

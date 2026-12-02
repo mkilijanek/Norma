@@ -71,8 +71,9 @@ type Options struct {
 	// ExecBackend, when set, runs Bash and Monitor through it instead of on the
 	// host. It is a selection, not a preference: a backend that fails is reported
 	// and the command is never run locally; built-in tools that would still act on
-	// the host (file tools, Grep, interactive shell) are refused until they are
-	// routed through the backend. Subagents and coordinator workers inherit it.
+	// the host (file tools, Grep) are refused until they are routed through the
+	// backend. The interactive shell runs through it when it implements
+	// tool.PTYBackend and is refused otherwise. Subagents and coordinator workers inherit it.
 	// Nil (the default) is local execution, unchanged.
 	ExecBackend tool.ExecBackend
 	// RequireResourceControl makes memory enforcement mandatory (also
@@ -84,7 +85,7 @@ type Options struct {
 	// task group cannot be set up, or whose launch into it fails, is refused. Bash
 	// always goes through a manager that requires it (also with background tasks
 	// disabled and inside subagents; pass the same flag in subagent.Config and
-	// coordinator.Config), and the PTY shell is refused. Grep uses the in-process
+	// coordinator.Config), and the local PTY shell is refused (a backend PTY needs a declared ResourceEnforcer). Grep uses the in-process
 	// search. MCP stdio servers start from host code outside any cgroup and are NOT
 	// covered. See the README, "Resource enforcement".
 	RequireResourceControl bool

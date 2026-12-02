@@ -267,8 +267,8 @@ type ManagerOptions struct {
 	DirMode os.FileMode
 	// Backend, when set, runs every task through it instead of a local process.
 	// The memory guard, cgroup tier and process-group handling are local-only and
-	// are not started for a backend manager. Interactive (PTY) sessions are
-	// refused under a backend until they are routed through it.
+	// are not started for a backend manager. Interactive (PTY) sessions run
+	// through the backend when it implements PTYBackend and are refused otherwise.
 	Backend ExecBackend
 	// ForegroundOnly refuses background launches and auto-backgrounding: a manager
 	// that exists only to run foreground commands through Backend.

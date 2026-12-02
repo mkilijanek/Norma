@@ -64,15 +64,23 @@ func sessManager(tc *ToolContext) (*Manager, *Result) {
 		return nil, &r
 	}
 	req, rerr := requiredFor(tc)
-	if rerr != nil || req || tc.Tasks.requireRes {
+	if (rerr != nil || req || tc.Tasks.requireRes) && tc.Exec == nil && tc.Tasks.backend == nil {
 		// A PTY shell is a host process outside any cgroup, so it cannot meet a
 		// mandatory memory limit.
 		r := Errorf("Error: the interactive shell (PTY) is refused under required resource enforcement: it runs outside the task cgroups (" + ErrResourceControl.Error() + ")")
 		return nil, &r
 	}
 	if tc.Exec != nil || tc.Tasks.backend != nil {
-		r := Errorf("Error: " + backendRefusal("the interactive shell (PTY)"))
-		return nil, &r
+		// Only through the backend, and only when the manager carries it and the
+		// backend can do PTYs; never a host PTY instead.
+		if _, ok := tc.Tasks.backend.(PTYBackend); !ok || tc.Exec == nil {
+			r := Errorf("Error: " + backendRefusal("the interactive shell (PTY)"))
+			return nil, &r
+		}
+		if rerr != nil || (req && !tc.Tasks.requireRes) {
+			r := Errorf("Error: the interactive shell (PTY) needs a manager that enforces resource limits: " + ErrResourceControl.Error())
+			return nil, &r
+		}
 	}
 	return tc.Tasks, nil
 }
@@ -213,7 +221,7 @@ func NewShellSend() CoreTool {
 		if !s.running() {
 			return Errorf("session has ended (exit " + fmtExit(s.exit()) + "); use shell_read to read the tail of the output, or shell_close"), nil
 		}
-		before := s.total
+		before := s.totalBytes()
 		// build & write input in order: text, submit(\r), keys, hex, paste
 		var payload []byte
 		if a.Text != "" {
@@ -240,7 +248,7 @@ func NewShellSend() CoreTool {
 		if len(payload) == 0 {
 			return Errorf("nothing to send (give at least one of text/submit/keys/hex/paste)"), nil
 		}
-		if _, err := s.ptmx.Write(payload); err != nil {
+		if _, err := s.w.Write(payload); err != nil {
 			return Errorf("write failed: " + err.Error()), nil
 		}
 		wait := a.Wait == nil || *a.Wait
