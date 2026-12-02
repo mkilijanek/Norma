@@ -97,7 +97,7 @@ func TestReadGuardModes(t *testing.T) {
 		t.Error("explicit Read allow rule should be honoured")
 	}
 	// Non-path tools are untouched.
-	if readNeedsApproval("Bash", json.RawMessage(`{"file_path":"/proc/self/environ"}`), wd, true) {
+	if readNeedsApproval("Bash", json.RawMessage(`{"file_path":"/proc/self/environ"}`), wd, true, nil) {
 		t.Error("Bash must not be affected")
 	}
 }
@@ -108,10 +108,10 @@ func TestReadThroughDanglingSymlinkNeedsApproval(t *testing.T) {
 	if err := os.Symlink(filepath.Join(t.TempDir(), "gone", "secret"), link); err != nil {
 		t.Fatal(err)
 	}
-	if !readNeedsApproval("Read", json.RawMessage(`{"file_path":"`+link+`"}`), wd, false) {
+	if !readNeedsApproval("Read", json.RawMessage(`{"file_path":"`+link+`"}`), wd, false, nil) {
 		t.Error("a read through a dangling symlink was auto-allowed")
 	}
-	if !readNeedsApproval("Read", json.RawMessage(`{"file_path":"`+filepath.Join(link, "x")+`"}`), wd, true) {
+	if !readNeedsApproval("Read", json.RawMessage(`{"file_path":"`+filepath.Join(link, "x")+`"}`), wd, true, nil) {
 		t.Error("a read under a dangling symlink was auto-allowed with ConfineReads")
 	}
 }

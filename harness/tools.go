@@ -111,7 +111,7 @@ func (l *loop) prepare(name string, original json.RawMessage) (tool.CoreTool, js
 
 	// A selected execution backend is never silently replaced by the host: tools
 	// that still read, write or search the host are refused, in every mode.
-	if l.in.Exec != nil && tool.HostBound(name) {
+	if l.in.Exec != nil && tool.HostBoundUnder(l.in.Exec, name) {
 		return nil, nil, "Error: " + tool.BackendRefusal(name)
 	}
 
@@ -139,6 +139,8 @@ func (l *loop) prepare(name string, original json.RawMessage) (tool.CoreTool, js
 		Disallowed:     l.in.Disallowed,
 		ConfineReads:   l.in.ConfineReads,
 		ProtectedPaths: l.in.ProtectedPaths,
+		// With a backend file system the path checks resolve there, not on the host.
+		Paths: tool.PathResolverFor(l.ctx, l.in.Exec),
 	}
 	evaluate := func(in json.RawMessage, ask permission.CanUseTool) permission.Decision {
 		return permission.Evaluate(l.ctx, permission.Request{

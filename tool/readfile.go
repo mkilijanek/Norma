@@ -1,10 +1,10 @@
 package tool
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
-	"syscall"
 )
 
 // maxReadFileBytes is the default bound on how much of one file Read/Grep will
@@ -50,15 +50,17 @@ func readRegularFile(path string, maxBytes int64) ([]byte, error) {
 // descriptor it read from, for callers that later need to know whether the file
 // was replaced or modified.
 func readRegularFileInfo(path string, maxBytes int64) ([]byte, os.FileInfo, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	return readRegularFileFS(context.Background(), localFS{}, path, maxBytes)
+}
+
+// readRegularFileFS is readRegularFileInfo over an FS. The regular-file check and
+// the size bound are applied here, so they hold whatever the FS reports.
+func readRegularFileFS(ctx context.Context, fsys FS, path string, maxBytes int64) ([]byte, os.FileInfo, error) {
+	f, fi, err := fsys.ReadFile(ctx, path)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
 	if !fi.Mode().IsRegular() {
 		return nil, nil, &refusedFile{fmt.Sprintf("not a regular file (%s)", fi.Mode().Type())}
 	}

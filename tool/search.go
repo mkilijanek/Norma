@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -36,13 +35,17 @@ func NewGlob() CoreTool {
 	})
 }
 
-func runGlob(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
+func runGlob(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		Pattern string `json:"pattern"`
 		Path    string `json:"path"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return Result{}, err
+	}
+	fsys, ferr := fsFor(tc)
+	if ferr != nil {
+		return Errorf("Error: " + ferr.Error()), nil
 	}
 	root := tc.WorkingDir
 	if in.Path != "" {
@@ -56,7 +59,7 @@ func runGlob(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 		mod  int64
 	}
 	var matches []match
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	_ = walkFS(ctx, fsys, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -186,10 +189,12 @@ func runGrep(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 	if err := json.Unmarshal(input, &in); err != nil {
 		return Result{}, err
 	}
-	if tc != nil && tc.Exec != nil {
-		// Defence in depth: the harness refuses Grep under a backend, but a caller
-		// that invokes the tool directly must not reach host rg or npm either.
-		return Errorf("Error: " + BackendRefusal("Grep")), nil
+	fsys, ferr := fsFor(tc)
+	if ferr != nil {
+		// Defence in depth: the harness refuses Grep under a backend without a file
+		// system, but a caller that invokes the tool directly must not reach host rg
+		// or the host's files either.
+		return Errorf("Error: " + ferr.Error()), nil
 	}
 	before, after := in.Before, in.After
 	if in.Context > 0 {
@@ -230,7 +235,7 @@ func runGrep(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 	// Prefer the ripgrep binary when available; fall back to the Go walk below.
 	// Under required resource enforcement the host ripgrep process would run outside
 	// any cgroup, so the in-process search is used instead.
-	if rg := RipgrepPath(); rg != "" && !resourcesRequired(tc) {
+	if rg := RipgrepPath(); rg != "" && !resourcesRequired(tc) && (tc == nil || tc.Exec == nil) {
 		if res, ok := runWithRipgrep(ctx, rg, ripgrepReq{
 			pattern: in.Pattern, glob: in.Glob, typ: in.Type, mode: mode,
 			ignoreCase: in.IgnoreCase, multiline: in.Multiline, showLines: showLines,
@@ -245,7 +250,7 @@ func runGrep(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 	var skipped []skippedFile
 	maxBytes := tc.readFileLimit()
 	scan := func(p, base string) {
-		fh, sk := scanFile(p, base, re, mode, showLines, in.Multiline, before, after, maxBytes)
+		fh, sk := scanFileFS(ctx, fsys, p, base, re, mode, showLines, in.Multiline, before, after, maxBytes)
 		if fh != nil {
 			results = append(results, *fh)
 		}
@@ -253,12 +258,12 @@ func runGrep(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 			skipped = append(skipped, *sk)
 		}
 	}
-	info, statErr := os.Stat(root)
+	info, statErr := fsys.Stat(ctx, root)
 	if statErr != nil {
 		return Errorf(fmt.Sprintf("Error: %v", statErr)), nil
 	}
 	if info.IsDir() {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		_ = walkFS(ctx, fsys, root, func(p string, d fs.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return ctx.Err() // stop walking; reported below
 			}
@@ -444,12 +449,12 @@ type skippedFile struct {
 // maxSkippedListed bounds how many skipped files the result names.
 const maxSkippedListed = 10
 
-func scanFile(path, base string, re *regexp.Regexp, mode string, showLines, multiline bool, before, after int, maxBytes int64) (*grepHit, *skippedFile) {
+func scanFileFS(ctx context.Context, fsys FS, path, base string, re *regexp.Regexp, mode string, showLines, multiline bool, before, after int, maxBytes int64) (*grepHit, *skippedFile) {
 	rel := path
 	if r, e := filepath.Rel(base, path); e == nil {
 		rel = r
 	}
-	data, err := readRegularFile(path, maxBytes) // skips FIFOs/devices and oversized files instead of hanging or exhausting memory
+	data, _, err := readRegularFileFS(ctx, fsys, path, maxBytes) // skips FIFOs/devices and oversized files instead of hanging or exhausting memory
 	if err != nil {
 		var refused *refusedFile
 		if errors.As(err, &refused) {

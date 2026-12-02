@@ -23,12 +23,12 @@ func TestEditPathAllowedPlainPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"a.txt", "new.txt", "sub/new.txt"} {
-		if !editPathAllowed(editInput(t, p), wd, nil) {
+		if !editPathAllowed(editInput(t, p), wd, nil, nil) {
 			t.Errorf("%s inside the working directory must be allowed", p)
 		}
 	}
 	for _, p := range []string{"../outside.txt", ".git/config"} {
-		if editPathAllowed(editInput(t, p), wd, nil) {
+		if editPathAllowed(editInput(t, p), wd, nil, nil) {
 			t.Errorf("%s must not be auto-allowed", p)
 		}
 	}
@@ -41,21 +41,21 @@ func TestEditPathDanglingSymlinkNotAutoAllowed(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "target.txt"), filepath.Join(wd, "link")); err != nil {
 		t.Skip("symlinks unavailable:", err)
 	}
-	if editPathAllowed(editInput(t, "link"), wd, nil) {
+	if editPathAllowed(editInput(t, "link"), wd, nil, nil) {
 		t.Error("a dangling symlink leaving the working directory was auto-allowed")
 	}
 	// A dangling link that stays inside is still unresolvable, so it goes to approval too.
 	if err := os.Symlink(filepath.Join(wd, "later.txt"), filepath.Join(wd, "inlink")); err != nil {
 		t.Fatal(err)
 	}
-	if editPathAllowed(editInput(t, "inlink"), wd, nil) {
+	if editPathAllowed(editInput(t, "inlink"), wd, nil, nil) {
 		t.Error("a dangling symlink was auto-allowed")
 	}
 	// The same through a directory component that is a dangling link.
 	if err := os.Symlink(filepath.Join(outside, "nodir"), filepath.Join(wd, "dlink")); err != nil {
 		t.Fatal(err)
 	}
-	if editPathAllowed(editInput(t, "dlink/file.txt"), wd, nil) {
+	if editPathAllowed(editInput(t, "dlink/file.txt"), wd, nil, nil) {
 		t.Error("a path under a dangling symlink directory was auto-allowed")
 	}
 }
@@ -68,7 +68,7 @@ func TestEditPathSymlinkLoopNotAutoAllowed(t *testing.T) {
 	if err := os.Symlink(filepath.Join(wd, "a"), filepath.Join(wd, "b")); err != nil {
 		t.Fatal(err)
 	}
-	if editPathAllowed(editInput(t, "a"), wd, nil) {
+	if editPathAllowed(editInput(t, "a"), wd, nil, nil) {
 		t.Error("a symlink loop was auto-allowed")
 	}
 }
@@ -98,12 +98,12 @@ func TestEditPathProtected(t *testing.T) {
 		{"README.md", true},
 	}
 	for _, c := range cases {
-		if got := editPathAllowed(editInput(t, c.path), wd, protected); got != c.ok {
+		if got := editPathAllowed(editInput(t, c.path), wd, protected, nil); got != c.ok {
 			t.Errorf("%s: got %v want %v", c.path, got, c.ok)
 		}
 	}
 	// Without protection the same protected targets are auto-allowed (opt-in feature).
-	if !editPathAllowed(editInput(t, ".claude/settings.json"), wd, nil) {
+	if !editPathAllowed(editInput(t, ".claude/settings.json"), wd, nil, nil) {
 		t.Error("nil ProtectedPaths must keep the default behaviour")
 	}
 }

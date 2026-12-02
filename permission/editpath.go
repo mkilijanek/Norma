@@ -15,7 +15,8 @@ import (
 // touch a ".git" component, whose hooks and config run code. Anything it cannot
 // verify (no path, unresolvable cwd) is not auto-allowed and goes to the normal
 // approval flow.
-func editPathAllowed(input json.RawMessage, workingDir string, protected []string) bool {
+func editPathAllowed(input json.RawMessage, workingDir string, protected []string, paths PathResolver) bool {
+	r, local := resolver(paths)
 	var in struct {
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
@@ -32,19 +33,22 @@ func editPathAllowed(input json.RawMessage, workingDir string, protected []strin
 	}
 	wd := workingDir
 	if wd == "" {
+		if !local {
+			return false // the host's cwd means nothing on another file system
+		}
 		var err error
 		if wd, err = os.Getwd(); err != nil {
 			return false
 		}
 	}
-	wdReal, err := filepath.EvalSymlinks(wd)
+	wdReal, err := r.EvalSymlinks(wd)
 	if err != nil {
 		return false
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(wd, p)
 	}
-	real, ok := resolveThroughExisting(filepath.Clean(p))
+	real, ok := resolveThroughExisting(filepath.Clean(p), r)
 	if !ok {
 		return false
 	}
@@ -57,7 +61,7 @@ func editPathAllowed(input json.RawMessage, workingDir string, protected []strin
 			return false
 		}
 	}
-	return !underProtected(real, wd, protected)
+	return !underProtected(real, wd, protected, r)
 }
 
 // underProtected reports whether the resolved target is one of the host's
@@ -66,7 +70,7 @@ func editPathAllowed(input json.RawMessage, workingDir string, protected []strin
 // target, so a link cannot be used to reach a protected location (or hide one).
 // An entry that cannot be resolved is treated as protecting nothing it can
 // name, so a typo cannot silently widen access beyond the default.
-func underProtected(real, wd string, protected []string) bool {
+func underProtected(real, wd string, protected []string, r PathResolver) bool {
 	for _, entry := range protected {
 		if strings.TrimSpace(entry) == "" {
 			continue
@@ -74,7 +78,7 @@ func underProtected(real, wd string, protected []string) bool {
 		if !filepath.IsAbs(entry) {
 			entry = filepath.Join(wd, entry)
 		}
-		resolved, ok := resolveThroughExisting(filepath.Clean(entry))
+		resolved, ok := resolveThroughExisting(filepath.Clean(entry), r)
 		if !ok {
 			continue
 		}
@@ -92,14 +96,14 @@ func underProtected(real, wd string, protected []string) bool {
 // false when a component exists but cannot be resolved (a dangling symlink, a
 // symlink loop, an unreadable directory): the later write could land anywhere,
 // so the caller must not treat the path as verified.
-func resolveThroughExisting(p string) (resolved string, ok bool) {
+func resolveThroughExisting(p string, r PathResolver) (resolved string, ok bool) {
 	rest := ""
 	for cur := p; ; {
-		real, err := filepath.EvalSymlinks(cur)
+		real, err := r.EvalSymlinks(cur)
 		if err == nil {
 			return filepath.Join(real, rest), true
 		}
-		if _, lerr := os.Lstat(cur); lerr == nil || !errors.Is(lerr, fs.ErrNotExist) {
+		if _, lerr := r.Lstat(cur); lerr == nil || !errors.Is(lerr, fs.ErrNotExist) {
 			return "", false
 		}
 		parent := filepath.Dir(cur)

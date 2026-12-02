@@ -182,8 +182,8 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 		}
 		tc.Tasks.Background(t.ID)
 		return Text(fmt.Sprintf(
-			"Running in background as %s. Output file: %s\nUse TaskOutput{task_id:%q} or Read to read its output; you are notified when it completes.",
-			t.ID, t.OutputPath, t.ID)), nil
+			"Running in background as %s. Output file: %s\nUse TaskOutput{task_id:%q}%s to read its output; you are notified when it completes.",
+			t.ID, t.OutputPath, t.ID, readHint(tc))), nil
 	}
 
 	t, finished, _, err := tc.Tasks.RunForeground(ctx, spec, timeout)
@@ -213,6 +213,15 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 	out := captureTaskOutput(tc.Tasks, tc, t.ID)
 	tc.Tasks.Forget(t.ID)
 	return Errorf(out + fmt.Sprintf("\n\n[command timed out after %s]", timeout)), nil
+}
+
+// readHint is " or Read" when the Read tool sees the host's files (the task
+// output file lives on the host), and empty under a backend file system.
+func readHint(tc *ToolContext) string {
+	if tc != nil && tc.Exec != nil {
+		return ""
+	}
+	return " or Read"
 }
 
 // foregroundResult builds the result of a finished foreground command from its
