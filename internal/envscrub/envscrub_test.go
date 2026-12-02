@@ -50,3 +50,57 @@ func TestIsSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestScrubDropsURLCredentialsAndDBPasswords(t *testing.T) {
+	t.Setenv(ModeEnv, "secrets")
+	t.Setenv(AllowEnv, "KEEP_URL")
+	drop := map[string]string{
+		"DATABASE_URL":       "postgres://app:s3cret@db:5432/app",
+		"HTTP_PROXY":         "http://user:pw@proxy.example:3128",
+		"https_proxy":        "http://user:pw@proxy.example:3128",
+		"APP_DSN":            "mysql://root:pw@tcp(db)/x",
+		"PGPASSWORD":         "pw",
+		"MYSQL_PWD":          "pw",
+		"SIGNING_PASSPHRASE": "pw",
+	}
+	keep := map[string]string{
+		"PLAIN_URL":  "https://example.com/path",
+		"USER_ONLY":  "https://user@example.com/x",
+		"EMAIL":      "someone@example.com",
+		"NORMA_NOTE": "see http://a/b@c",
+		"KEEP_URL":   "http://u:p@h/ allowed explicitly",
+	}
+	for k, v := range drop {
+		t.Setenv(k, v)
+	}
+	for k, v := range keep {
+		t.Setenv(k, v)
+	}
+	env := Environ()
+	for k := range drop {
+		if has(env, k) {
+			t.Errorf("%s leaked", k)
+		}
+	}
+	for k := range keep {
+		if !has(env, k) {
+			t.Errorf("%s wrongly dropped", k)
+		}
+	}
+}
+
+func TestHasURLCredentials(t *testing.T) {
+	for v, want := range map[string]bool{
+		"postgres://u:p@h/db":   true,
+		"http://u:p@h:1":        true,
+		"redis://:pw@h:6379":    true,
+		"https://example.com":   false,
+		"https://u@example.com": false,
+		"u:p@h":                 false,
+		"":                      false,
+	} {
+		if got := HasURLCredentials(v); got != want {
+			t.Errorf("%q: got %v want %v", v, got, want)
+		}
+	}
+}
