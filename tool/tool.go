@@ -40,6 +40,11 @@ type ToolContext struct {
 	// (full content preserved) instead of being discarded by truncation; the
 	// tool returns a head + a pointer to the file. Empty disables spilling.
 	OutputDir string
+	// Exec is the execution backend selected for this agent, or nil for local
+	// execution. When set, Bash never runs on the host: it goes through a manager
+	// that carries this backend, and tools that would still act on the host are
+	// refused (see HostBound).
+	Exec ExecBackend
 	// Emit reports progress; may be nil. Safe to call from the tool goroutine.
 	Emit func(ProgressInfo)
 	// Tasks is the background-task manager for this session; may be nil (background

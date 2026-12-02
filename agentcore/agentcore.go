@@ -68,6 +68,13 @@ type Options struct {
 	// ProtectedPaths (absolute or relative to WorkingDir) always need approval for
 	// Write/Edit/NotebookEdit, even under acceptEdits. Default none.
 	ProtectedPaths []string
+	// ExecBackend, when set, runs Bash and Monitor through it instead of on the
+	// host. It is a selection, not a preference: a backend that fails is reported
+	// and the command is never run locally; built-in tools that would still act on
+	// the host (file tools, Grep, interactive shell) are refused until they are
+	// routed through the backend. Subagents and coordinator workers inherit it.
+	// Nil (the default) is local execution, unchanged.
+	ExecBackend    tool.ExecBackend
 	PermissionMode permission.Mode
 
 	// Hooks is optional lifecycle instrumentation (Phase 3).
@@ -403,12 +410,17 @@ func newSession(opts Options) (*Session, error) {
 	if opts.TaskDir == "" && opts.TaskDirMode != 0 {
 		s.initErr = errors.New("agentcore: TaskDirMode is set without TaskDir")
 	}
-	if !tool.BackgroundTasksDisabled() && !opts.DisableBackgroundTasks && s.initErr == nil {
-		mgr, err := tool.NewManagerWithOptions(s.sessionID, tool.ManagerOptions{Dir: opts.TaskDir, DirMode: opts.TaskDirMode})
+	bgOff := tool.BackgroundTasksDisabled() || opts.DisableBackgroundTasks
+	if (!bgOff || opts.ExecBackend != nil) && s.initErr == nil {
+		mgr, err := tool.NewManagerWithOptions(s.sessionID, tool.ManagerOptions{Dir: opts.TaskDir, DirMode: opts.TaskDirMode, Backend: opts.ExecBackend, ForegroundOnly: bgOff})
 		switch {
 		case err == nil:
 			s.tasks = mgr
-			tools = append(tools, tool.NewTaskOutput(), tool.NewTaskStop(), tool.NewTaskList(), tool.NewMonitor())
+			if !bgOff {
+				tools = append(tools, tool.NewTaskOutput(), tool.NewTaskStop(), tool.NewTaskList(), tool.NewMonitor())
+			}
+		case opts.ExecBackend != nil:
+			s.initErr = fmt.Errorf("agentcore: execution backend task directory: %w", err)
 		case opts.TaskDir != "":
 			// The host chose this directory: running without background tasks
 			// would silently move Bash output elsewhere, so report it.
@@ -618,6 +630,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		Disallowed:              s.opts.DisallowedTools,
 		ConfineReads:            s.opts.ConfineReads,
 		ProtectedPaths:          s.opts.ProtectedPaths,
+		Exec:                    s.opts.ExecBackend,
 		CanUseTool:              s.opts.CanUseTool,
 		Hooks:                   s.opts.Hooks,
 		Compactor:               s.compactor,

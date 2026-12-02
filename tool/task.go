@@ -63,6 +63,7 @@ const (
 // are guarded by Manager.mu; read snapshots through Manager methods (which copy
 // into TaskInfo).
 type Task struct {
+	remote      ExecProcess // non-nil: run by the Manager's backend, cmd is nil
 	ID          string
 	Kind        TaskKind
 	Command     string
@@ -217,6 +218,9 @@ type Manager struct {
 	dir     string
 	seq     int
 
+	backend ExecBackend // nil = local
+	fgOnly  bool
+
 	opts      ManagerOptions // how dir was chosen, to recreate it
 	sessionID string
 	dirMu     sync.Mutex // serializes ensureDir
@@ -257,6 +261,14 @@ type ManagerOptions struct {
 	// it). Zero means 0700. It must carry permission bits only and include
 	// owner read, write and search (0700). Setting it without Dir is an error.
 	DirMode os.FileMode
+	// Backend, when set, runs every task through it instead of a local process.
+	// The memory guard, cgroup tier and process-group handling are local-only and
+	// are not started for a backend manager. Interactive (PTY) sessions are
+	// refused under a backend until they are routed through it.
+	Backend ExecBackend
+	// ForegroundOnly refuses background launches and auto-backgrounding: a manager
+	// that exists only to run foreground commands through Backend.
+	ForegroundOnly bool
 }
 
 // NewManager creates the per-session task directory and garbage-collects stale
@@ -285,15 +297,19 @@ func NewManagerWithOptions(sessionID string, opts ManagerOptions) (*Manager, err
 		sessions:   map[string]*ptySession{},
 		dir:        dir,
 		opts:       opts,
+		backend:    opts.Backend,
+		fgOnly:     opts.ForegroundOnly,
 		sessionID:  sessionID,
 		rootCtx:    ctx,
 		rootCancel: cancel,
 		tagSeq:     fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()),
 	}
-	src := newProcSource()
-	pol := loadMemPolicy(src)
-	m.guard = newMemGuard(ctx, src, pol, m.memKill)
-	m.cgroups = newCgroupTier(pol)
+	if opts.Backend == nil { // host sampling and cgroups apply to host processes only
+		src := newProcSource()
+		pol := loadMemPolicy(src)
+		m.guard = newMemGuard(ctx, src, pol, m.memKill)
+		m.cgroups = newCgroupTier(pol)
+	}
 	m.lease = acquireLease(filepath.Dir(dir))
 	return m, nil
 }
@@ -487,6 +503,9 @@ func (m *Manager) Spawn(spec SpawnSpec) (*Task, error) {
 	if kind == "" {
 		kind = KindBash
 	}
+	if m.backend != nil {
+		return m.spawnRemote(id, kind, spec, f, outPath)
+	}
 	shell, flags := shellCmd()
 	tag := m.tagSeq + ":" + id
 	build := func(withCgroup bool) (*exec.Cmd, *cgroupTask) {
@@ -536,6 +555,74 @@ func (m *Manager) Spawn(spec SpawnSpec) (*Task, error) {
 	m.guard.add(t, cmd.Process.Pid, tag)
 	go m.watch(t, f)
 	return t, nil
+}
+
+// spawnRemote starts the task through the backend. A backend that fails to start
+// is an error to the caller; there is no local retry.
+func (m *Manager) spawnRemote(id string, kind TaskKind, spec SpawnSpec, f *os.File, outPath string) (*Task, error) {
+	proc, err := m.backend.Start(m.rootCtx, ExecSpec{
+		Command: spec.Command,
+		Dir:     spec.WorkingDir,
+		Env:     backendEnv(spec.Env),
+		Output:  f,
+	})
+	if err == nil && proc == nil {
+		err = errors.New("backend returned no process")
+	}
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(outPath)
+		return nil, fmt.Errorf("execution backend: %w", err)
+	}
+	t := &Task{
+		ID:          id,
+		Kind:        kind,
+		Command:     spec.Command,
+		Description: spec.Description,
+		Status:      TaskRunning,
+		StartTime:   time.Now(),
+		OutputPath:  outPath,
+		remote:      proc,
+		done:        make(chan struct{}),
+	}
+	m.mu.Lock()
+	m.tasks[id] = t
+	m.order = append(m.order, id)
+	m.mu.Unlock()
+	go m.watchRemote(t, f)
+	return t, nil
+}
+
+func (m *Manager) watchRemote(t *Task, f *os.File) {
+	stop := make(chan struct{})
+	go m.watchSize(t, stop)
+
+	code, err := t.remote.Wait()
+	close(stop)
+	if err != nil {
+		// Wait has returned, so the backend writes nothing more: record why.
+		fmt.Fprintf(f, "\n[execution backend error: %v]\n", err)
+	}
+	_ = f.Close()
+
+	m.mu.Lock()
+	if t.Status == TaskRunning { // not pre-empted by Kill / watchdog
+		switch {
+		case err != nil:
+			t.Status, t.ExitCode = TaskFailed, -1
+		case code == 0:
+			t.Status, t.ExitCode = TaskCompleted, 0
+		default:
+			t.Status, t.ExitCode = TaskFailed, code
+		}
+	}
+	t.EndTime = time.Now()
+	close(t.done)
+	if t.backgrounded && !t.notified && (t.Status == TaskCompleted || t.Status == TaskFailed) {
+		t.notified = true
+		m.pending = append(m.pending, m.notifFor(t))
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) watch(t *Task, f *os.File) {
@@ -601,8 +688,16 @@ func (m *Manager) terminate(t *Task, status TaskStatus, oversize bool) {
 	}
 	t.Status = status
 	t.oversize = oversize
-	proc := t.cmd.Process
+	remote := t.remote
+	var proc *os.Process
+	if remote == nil {
+		proc = t.cmd.Process
+	}
 	m.mu.Unlock()
+	if remote != nil {
+		_ = remote.Kill()
+		return
+	}
 	if proc != nil {
 		treeKill(proc)
 	}
@@ -619,6 +714,9 @@ func (m *Manager) terminate(t *Task, status TaskStatus, oversize bool) {
 // the start time is checked second, so reuse after the check cannot misdirect
 // the signal either.
 func (m *Manager) memKill(t *Task, reason string, targets []memTarget) {
+	if t.remote != nil { // host PIDs mean nothing for a remote task; never signal them
+		return
+	}
 	m.mu.Lock()
 	if t.Status != TaskRunning {
 		m.mu.Unlock()

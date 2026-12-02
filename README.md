@@ -226,6 +226,23 @@ A foreground Bash result is bounded (default 30000 characters, `ToolContext.MaxO
 
 Task directories: the synchronous-Bash manager recreates its directory (ownership, mode and symlink checks as at construction; a symlink or non-directory in its place is refused) and retries a failed first creation on the next call. Each live manager holds an `flock` lease on `<session>/.lease` (Unix), so the stale-session sweep never removes the directory of a live idle session, in this or another process; a crashed session's lease is released by the kernel and the directory is swept after the usual age.
 
+## Execution backend (preview)
+
+`agentcore.Options.ExecBackend` (also `harness.QueryInput.Exec`, `subagent.Config.Exec`, `coordinator.Config.Exec`) lets a host run Bash and Monitor somewhere other than the host process tree. Nil, the default, is local execution and behaves exactly as before. The SDK has no dependency on any VM or container runtime and makes **no isolation or performance claim** about a backend; that is for the backend's implementer and its integration tests.
+
+```go
+type ExecBackend interface { Start(ctx context.Context, spec ExecSpec) (ExecProcess, error) }
+type ExecProcess interface { Wait() (exitCode int, err error); Kill() error }
+```
+
+- **Selection, not preference.** A backend that fails to start, or whose `Wait` returns an error, is reported to the model (`[execution backend error: ...]`); the command is never retried on the host. Bash never reaches the host-side synchronous or unguarded paths while a backend is set; a manager without the backend is not trusted.
+- **Ownership.** The SDK owns the output file (`ExecSpec.Output`) and closes it after `Wait`. `Wait` returns only after the command exited *and* every output byte was written; the spilled copy (see Bash output capture) is read right after it. `Kill` ends the command and its descendants, is idempotent, and may race with `Wait`; timeouts, TaskStop, the output-size limit and session Close all go through it. `Start` receives the session's context, not the tool call's.
+- **Environment.** `ExecSpec.Env` is the non-interactive defaults plus the host's explicit `ToolContext.Env` entries; the host's own environment is not forwarded.
+- **Host-only machinery is off.** The memory guard, cgroup tier and process-group handling apply to host processes and are not started for a backend manager.
+- **Not yet routed through a backend, and therefore refused while one is selected:** the file tools (Read, Write, Edit, MultiEdit, NotebookEdit, LS, Glob, Grep) and the interactive shell (PTY). They fail with "not supported by the configured execution backend" in every permission mode, including through the deferred-tool invoker. MCP stdio servers are started by host code (`mcp.NewStdioClient`), not by the session, and still run on the host; a host that selects a backend must not start them on its own. These are being routed through the backend in later releases; until then this is a preview of Bash/Monitor/background execution only.
+- With `DisableBackgroundTasks` (or the global env switch) a backend session still runs foreground Bash through the backend; `run_in_background`, auto-backgrounding and Monitor are refused.
+- A subagent or coordinator worker without a session manager runs Bash through a short-lived foreground-only manager carrying the same backend.
+
 ## Deferred tools and authorization
 
 `ExecuteExtraTool` does not run its target itself. The harness hands the call back to its own pipeline, so a deferred tool is authorized, hooked and run exactly like a direct call, under its own name: its schema is validated, deny rules and the permission mode apply to it, its own `CheckPermissions` and your approval callback see it (one prompt, naming the target), and pre/post hooks fire with the target's name in addition to the invoker's. Unlocking a tool (`SearchExtraTools`) only lets the model name it; it grants no permission. Output is capped and framed once, on the invoker's result. `ExecuteExtraTool` cannot invoke itself, and used without a harness dispatcher (`ToolContext.Dispatch`) it refuses rather than calling the tool unchecked.

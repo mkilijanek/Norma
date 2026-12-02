@@ -41,6 +41,9 @@ type Config struct {
 	ConfineReads bool
 	// ProtectedPaths is the parent's protected-path list, applied to every subagent.
 	ProtectedPaths []string
+	// Exec is the parent's execution backend, applied to every subagent so a
+	// subagent cannot run commands on the host the parent was kept off.
+	Exec tool.ExecBackend
 	// ParentMode reports the parent's current permission mode. A subagent whose
 	// definition sets no mode inherits it, and a parent in plan mode confines
 	// every subagent to plan mode. Nil means the default mode.
@@ -155,6 +158,7 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 		Disallowed:              cfg.Disallowed,
 		ConfineReads:            cfg.ConfineReads,
 		ProtectedPaths:          cfg.ProtectedPaths,
+		Exec:                    cfg.Exec,
 		CanUseTool:              cfg.CanUseTool,
 		Hooks:                   cfg.Hooks,
 	}

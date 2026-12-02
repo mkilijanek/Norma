@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mkilijanek/Norma/permission"
@@ -28,6 +29,8 @@ var catastrophicBash = []*regexp.Regexp{
 
 // disallowedAutoBackground lists commands that must never be silently moved to
 // the background on timeout.
+var backendSeq atomic.Int64
+
 var disallowedAutoBackground = []string{"sleep"}
 
 // NewBash builds the Bash tool: run a shell command with a timeout, optionally in
@@ -93,6 +96,11 @@ func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 		}
 	}
 
+	// A selected backend is never bypassed: Bash goes through a manager that
+	// carries it, never the host-side sync or unguarded paths below.
+	if tc != nil && tc.Exec != nil {
+		return runBashBackend(ctx, tc, in.Command, timeout, in.RunInBackground)
+	}
 	// Background-capable path: requires a task manager on the context.
 	if tc != nil && tc.Tasks != nil && !BackgroundTasksDisabled() {
 		return runBashManaged(ctx, tc, in.Command, timeout, in.RunInBackground)
@@ -103,7 +111,31 @@ func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 
 // runBashManaged runs the command through the task manager, supporting explicit
 // background launch and timeout auto-backgrounding.
+// runBashBackend runs Bash under tc.Exec. The session's manager is used when it
+// carries that backend; otherwise (a subagent, or a manager built without one) a
+// short-lived foreground-only manager does, so nothing can reach the host.
+func runBashBackend(ctx context.Context, tc *ToolContext, command string, timeout time.Duration, explicitBG bool) (Result, error) {
+	if tc.Tasks != nil && tc.Tasks.backend != nil {
+		return runBashManaged(ctx, tc, command, timeout, explicitBG)
+	}
+	if explicitBG {
+		return Errorf("Error: background execution is not available to this agent under the configured execution backend"), nil
+	}
+	mgr, err := NewManagerWithOptions(fmt.Sprintf("exec-%d-%d", os.Getpid(), backendSeq.Add(1)), ManagerOptions{Backend: tc.Exec, ForegroundOnly: true})
+	if err != nil {
+		return Errorf("Error: execution backend unavailable: " + err.Error()), nil
+	}
+	defer mgr.Cleanup()
+	c := *tc
+	c.Tasks = mgr
+	return runBashManaged(ctx, &c, command, timeout, false)
+}
+
 func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeout time.Duration, explicitBG bool) (Result, error) {
+	fgOnly := tc.Tasks.fgOnly || (tc.Tasks.backend != nil && BackgroundTasksDisabled())
+	if explicitBG && fgOnly {
+		return Errorf("Error: background execution is disabled for this session"), nil
+	}
 	spec := SpawnSpec{Command: command, Kind: KindBash, WorkingDir: tc.WorkingDir, Description: short(command), Env: tc.Env}
 
 	if explicitBG {
@@ -132,7 +164,7 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 	}
 
 	// Timed out while still running.
-	if autoBackgroundAllowed(command) {
+	if !fgOnly && autoBackgroundAllowed(command) {
 		tc.Tasks.Background(t.ID)
 		return Text(fmt.Sprintf(
 			"Command still running after %s; moved to background as %s. Output file: %s\nUse TaskOutput{task_id:%q} to read its output; you are notified when it completes.",
