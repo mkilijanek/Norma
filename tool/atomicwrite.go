@@ -31,8 +31,8 @@ func (tc *ToolContext) writeLimit() int64 { return tc.readFileLimit() }
 // readForEdit reads a regular file of at most max bytes for modification and
 // returns the FileInfo of the descriptor it read, so the later replacement can
 // tell whether the file changed in between.
-func readForEdit(path string, max int64) ([]byte, os.FileInfo, error) {
-	return readRegularFileInfo(path, max)
+func readForEdit(ctx context.Context, fsys FS, path string, max int64) ([]byte, os.FileInfo, error) {
+	return readRegularFileFS(ctx, fsys, path, max)
 }
 
 // atomicReplace writes data to path so that a reader sees either the old file

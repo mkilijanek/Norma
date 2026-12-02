@@ -8,6 +8,9 @@ package permission
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -71,6 +74,34 @@ type Context struct {
 	// configuration), where a model-steered edit would persist past the session.
 	// Symlinks are resolved on both sides.
 	ProtectedPaths []string
+	// Paths resolves symlinks and stats paths for the path checks above (edit
+	// auto-allow, ProtectedPaths, ConfineReads). Nil means the local file system,
+	// resolved by the host OS. When the tools act on another file system (an
+	// execution backend's), the host sets it to that file system's resolver and
+	// WorkingDir, ProtectedPaths and the checked paths are all paths on it; a
+	// path that cannot be resolved there, and an empty WorkingDir (the host's cwd
+	// means nothing on another file system), are never auto-allowed.
+	Paths PathResolver
+}
+
+// PathResolver is the part of a file system the path checks need.
+type PathResolver interface {
+	EvalSymlinks(path string) (string, error)
+	Lstat(path string) (fs.FileInfo, error)
+}
+
+// localPaths resolves through the host OS.
+type localPaths struct{}
+
+func (localPaths) EvalSymlinks(p string) (string, error) { return filepath.EvalSymlinks(p) }
+func (localPaths) Lstat(p string) (fs.FileInfo, error)   { return os.Lstat(p) }
+
+// resolver returns r, or the local resolver for nil.
+func resolver(r PathResolver) (PathResolver, bool) {
+	if r == nil {
+		return localPaths{}, true
+	}
+	return r, false
 }
 
 // CanUseTool is the host's interactive approval callback (CLI prompt, GUI, or
@@ -112,7 +143,7 @@ func Evaluate(ctx context.Context, req Request) Decision {
 		if !req.IsReadOnly {
 			return Denied("denied: plan mode permits read-only tools only")
 		}
-		if readNeedsApproval(req.ToolName, req.Input, req.Ctx.WorkingDir, req.Ctx.ConfineReads) {
+		if readNeedsApproval(req.ToolName, req.Input, req.Ctx.WorkingDir, req.Ctx.ConfineReads, req.Ctx.Paths) {
 			return Denied("denied: plan mode does not allow reading sensitive or out-of-tree paths")
 		}
 		return Allowed()
@@ -122,12 +153,12 @@ func Evaluate(ctx context.Context, req Request) Decision {
 	if matchRule(req.Ctx.Allowed, req.ToolName, false) {
 		return Allowed()
 	}
-	if req.Ctx.Mode == ModeAcceptEdits && editTools[req.ToolName] && editPathAllowed(req.Input, req.Ctx.WorkingDir, req.Ctx.ProtectedPaths) {
+	if req.Ctx.Mode == ModeAcceptEdits && editTools[req.ToolName] && editPathAllowed(req.Input, req.Ctx.WorkingDir, req.Ctx.ProtectedPaths, req.Ctx.Paths) {
 		return Allowed()
 	}
 	// A read of a credential store (or, when confined, anything outside the
 	// working directory) is not auto-allowed: it falls through to approval.
-	guarded := req.IsReadOnly && readNeedsApproval(req.ToolName, req.Input, req.Ctx.WorkingDir, req.Ctx.ConfineReads)
+	guarded := req.IsReadOnly && readNeedsApproval(req.ToolName, req.Input, req.Ctx.WorkingDir, req.Ctx.ConfineReads, req.Ctx.Paths)
 	if req.IsReadOnly && !guarded {
 		return Allowed()
 	}

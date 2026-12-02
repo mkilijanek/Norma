@@ -70,7 +70,8 @@ func sensitivePath(p string) bool {
 // the working directory. A call whose path cannot be determined is not held back
 // (an empty path means the working directory); unresolvable working directories
 // are held back only when confining.
-func readNeedsApproval(toolName string, input json.RawMessage, workingDir string, confine bool) bool {
+func readNeedsApproval(toolName string, input json.RawMessage, workingDir string, confine bool, paths PathResolver) bool {
+	r, local := resolver(paths)
 	if !readTools[toolName] {
 		return false
 	}
@@ -86,17 +87,23 @@ func readNeedsApproval(toolName string, input json.RawMessage, workingDir string
 		p = in.Path
 	}
 	wd := workingDir
-	if wd == "" {
+	if wd == "" && local {
 		wd, _ = os.Getwd()
 	}
 	if p == "" {
 		return false // searches the working directory itself
 	}
+	if confine && wd == "" && !local {
+		return true // nothing to confine to: the host's cwd means nothing on another file system
+	}
+	if !filepath.IsAbs(p) && wd == "" && !local {
+		return true // a relative path with no working directory cannot be judged on another file system
+	}
 	if !filepath.IsAbs(p) && wd != "" {
 		p = filepath.Join(wd, p)
 	}
 	p = filepath.Clean(p)
-	real, ok := resolveThroughExisting(p)
+	real, ok := resolveThroughExisting(p, r)
 	if !ok {
 		return true // a dangling link or an unreadable component: never auto-allowed
 	}
@@ -106,7 +113,7 @@ func readNeedsApproval(toolName string, input json.RawMessage, workingDir string
 	if !confine {
 		return false
 	}
-	wdReal, err := filepath.EvalSymlinks(wd)
+	wdReal, err := r.EvalSymlinks(wd)
 	if err != nil {
 		return true
 	}

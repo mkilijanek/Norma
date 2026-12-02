@@ -54,8 +54,12 @@ func runMultiEdit(ctx context.Context, input json.RawMessage, tc *ToolContext) (
 	if len(in.Edits) == 0 {
 		return Errorf("Error: no edits provided"), nil
 	}
+	fsys, ferr := fsFor(tc)
+	if ferr != nil {
+		return Errorf("Error: " + ferr.Error()), nil
+	}
 	path := resolvePath(tc, in.FilePath)
-	data, fi, err := readForEdit(path, tc.readFileLimit())
+	data, fi, err := readForEdit(ctx, fsys, path, tc.readFileLimit())
 	if err != nil {
 		return Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
 	}
@@ -89,7 +93,7 @@ func runMultiEdit(ctx context.Context, input json.RawMessage, tc *ToolContext) (
 		}
 		total += count
 	}
-	if err := atomicReplace(ctx, path, []byte(content), editPerm(fi), fi); err != nil {
+	if err := fsys.WriteFile(ctx, path, []byte(content), editPerm(fi), fi); err != nil {
 		return Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 	}
 	return Text(fmt.Sprintf("Applied %d edits to %s (%d replacement(s))", len(in.Edits), in.FilePath, total)), nil

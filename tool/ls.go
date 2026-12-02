@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 )
@@ -28,12 +27,16 @@ func NewLS() CoreTool {
 	})
 }
 
-func runLS(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
+func runLS(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		Path string `json:"path"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return Result{}, err
+	}
+	fsys, ferr := fsFor(tc)
+	if ferr != nil {
+		return Errorf("Error: " + ferr.Error()), nil
 	}
 	dir := tc.WorkingDir
 	if in.Path != "" {
@@ -42,7 +45,7 @@ func runLS(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, e
 	if dir == "" {
 		dir = "."
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fsys.ReadDir(ctx, dir)
 	if err != nil {
 		return Errorf(fmt.Sprintf("Error listing %s: %v", in.Path, err)), nil
 	}

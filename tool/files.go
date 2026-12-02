@@ -34,7 +34,7 @@ func NewRead() CoreTool {
 
 const maxLineLen = 2000
 
-func runRead(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
+func runRead(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		FilePath string `json:"file_path"`
 		Offset   int    `json:"offset"`
@@ -43,15 +43,19 @@ func runRead(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 	if err := json.Unmarshal(input, &in); err != nil {
 		return Result{}, err
 	}
+	fsys, ferr := fsFor(tc)
+	if ferr != nil {
+		return Errorf("Error: " + ferr.Error()), nil
+	}
 	path := resolvePath(tc, in.FilePath)
-	info, err := os.Stat(path)
+	info, err := fsys.Stat(ctx, path)
 	if err != nil {
 		return Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
 	}
 	if info.IsDir() {
 		return Errorf(fmt.Sprintf("Error: %s is a directory, not a file. Use LS or Glob to list its contents.", in.FilePath)), nil
 	}
-	data, err := readRegularFile(path, tc.readFileLimit())
+	data, _, err := readRegularFileFS(ctx, fsys, path, tc.readFileLimit())
 	if err != nil {
 		return Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
 	}
@@ -168,13 +172,17 @@ func runWrite(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resu
 	if err := json.Unmarshal(input, &in); err != nil {
 		return Result{}, err
 	}
+	fsys, ferr := fsFor(tc)
+	if ferr != nil {
+		return Errorf("Error: " + ferr.Error()), nil
+	}
 	path := resolvePath(tc, in.FilePath)
 	if limit := tc.writeLimit(); int64(len(in.Content)) > limit {
 		return Errorf(fmt.Sprintf("Error: content is %d bytes, larger than the %s write limit", len(in.Content), sizeStr(limit))), nil
 	}
 	existed := false
 	var expect os.FileInfo
-	if info, err := os.Stat(path); err == nil {
+	if info, err := fsys.Stat(ctx, path); err == nil {
 		if info.IsDir() {
 			return Errorf(fmt.Sprintf("Error: %s is an existing directory, not a file.", in.FilePath)), nil
 		}
@@ -185,11 +193,11 @@ func runWrite(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resu
 		existed, expect = true, info
 	}
 	if dir := filepath.Dir(path); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := fsys.MkdirAll(ctx, dir, 0o755); err != nil {
 			return Errorf(fmt.Sprintf("Error creating directory: %v", err)), nil
 		}
 	}
-	if err := atomicReplace(ctx, path, []byte(in.Content), editPerm(expect), expect); err != nil {
+	if err := fsys.WriteFile(ctx, path, []byte(in.Content), editPerm(expect), expect); err != nil {
 		return Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 	}
 	verb := "Created"
@@ -235,8 +243,12 @@ func runEdit(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 	if in.OldString == "" {
 		return Errorf("Error: old_string must not be empty"), nil
 	}
+	fsys, ferr := fsFor(tc)
+	if ferr != nil {
+		return Errorf("Error: " + ferr.Error()), nil
+	}
 	path := resolvePath(tc, in.FilePath)
-	data, fi, err := readForEdit(path, tc.readFileLimit())
+	data, fi, err := readForEdit(ctx, fsys, path, tc.readFileLimit())
 	if err != nil {
 		return Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
 	}
@@ -261,7 +273,7 @@ func runEdit(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 	} else {
 		updated = strings.Replace(content, in.OldString, in.NewString, 1)
 	}
-	if err := atomicReplace(ctx, path, []byte(updated), editPerm(fi), fi); err != nil {
+	if err := fsys.WriteFile(ctx, path, []byte(updated), editPerm(fi), fi); err != nil {
 		return Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 	}
 	return Text(fmt.Sprintf("Edited %s (%d replacement(s))", in.FilePath, count)), nil

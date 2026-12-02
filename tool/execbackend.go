@@ -108,8 +108,9 @@ func backendRefusal(what string) string {
 	return fmt.Sprintf("%s is %v: it would run on or read from the host, and a selected backend is never silently replaced by local execution", what, ErrBackendUnsupported)
 }
 
-// hostBoundTools run on the host (filesystem, host ripgrep, host PTY). Until each
-// is routed through the backend they are refused when one is selected.
+// hostBoundTools run on the host (filesystem, host ripgrep). They are refused when
+// a backend is selected, unless the backend provides the capability that routes
+// them (see HostBoundUnder and FSBackend).
 var hostBoundTools = map[string]bool{
 	"Read": true, "Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true,
 	"LS": true, "Glob": true, "Grep": true,
