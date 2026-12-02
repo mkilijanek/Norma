@@ -1,8 +1,11 @@
 package tool
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,21 +13,47 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
-// Ripgrep integration: the Grep tool prefers the ripgrep binary when available
-// (faster, .gitignore-aware, full ripgrep syntax) and falls back to the pure-Go
-// implementation otherwise. Resolution runs once:
+// Ripgrep integration: the Grep tool prefers the ripgrep binary when one is
+// already installed (faster, .gitignore-aware, full ripgrep syntax) and falls
+// back to the pure-Go implementation otherwise. Resolution runs once:
 //
 //  1. an `rg` already on PATH is used as-is;
-//  2. otherwise a best-effort `npm install -g @vscode/ripgrep` runs (npm is
-//     assumed present) and the installed binary is located;
-//  3. on any failure — no npm, install error, binary not found — the pure-Go
-//     grep is used, so search always works.
+//  2. otherwise the pure-Go grep is used. Nothing is installed.
+//
+// Installing ripgrep is an explicit opt-in, because it runs a global package
+// manager on the host: set NORMA_RIPGREP_INSTALL=1 to run
+// `npm install -g @vscode/ripgrep@<pinned version>` when no rg is found. The
+// install is bounded by a timeout, and any failure (no npm, offline, error)
+// falls back to the Go implementation, so search always works.
 //
 // Env controls:
 //   - NORMA_DISABLE_RIPGREP=1     force the pure-Go implementation (also used by tests)
-//   - NORMA_RIPGREP_NO_INSTALL=1  use an existing rg but never auto-install
+//   - NORMA_RIPGREP_INSTALL=1     opt in to the pinned npm install when rg is missing
+//   - NORMA_RIPGREP_NO_INSTALL=1  kept for compatibility; installing is already off
+//     by default, and this overrides NORMA_RIPGREP_INSTALL
+//
+// Under an ExecBackend the Grep tool is refused before it gets here, so neither
+// rg nor npm is ever run on the host on its behalf.
+
+// ripgrepNPMPackage is the exact package an opted-in install fetches. It is
+// pinned so a new upstream release is never executed unreviewed.
+const ripgrepNPMPackage = "@vscode/ripgrep@1.18.0"
+
+const (
+	maxRGOutputBytes = 8 << 20  // bytes of rg output read per search
+	maxRGLineBytes   = 64 << 10 // longest single line kept
+	maxRGStderrBytes = 64 << 10
+)
+
+var (
+	// ripgrepTimeout bounds one search; ripgrepInstallTimeout bounds the opt-in
+	// install and the lookup that follows it. Variables so tests can shorten them.
+	ripgrepTimeout        = 60 * time.Second
+	ripgrepInstallTimeout = 3 * time.Minute
+)
 
 var (
 	rgOnce     sync.Once
@@ -32,8 +61,8 @@ var (
 )
 
 // RipgrepPath returns the resolved ripgrep binary path, or "" when the pure-Go
-// grep should be used. The heavy resolution (detect + optional npm install) runs
-// at most once per process.
+// grep should be used. Resolution (PATH lookup, and the opt-in install) runs at
+// most once per process.
 func RipgrepPath() string {
 	if os.Getenv("NORMA_DISABLE_RIPGREP") != "" {
 		return ""
@@ -42,16 +71,16 @@ func RipgrepPath() string {
 	return rgResolved
 }
 
-// EnsureRipgrep warms ripgrep resolution so the cost (including a possible npm
-// install) is paid at startup rather than on the first Grep call. Hosts may call
-// it once at boot. Returns the resolved path ("" = Go fallback).
+// EnsureRipgrep warms ripgrep resolution so a possible (opt-in) install is paid
+// at startup rather than on the first Grep call. Returns the resolved path
+// ("" = Go fallback). Without NORMA_RIPGREP_INSTALL it never installs anything.
 func EnsureRipgrep() string { return RipgrepPath() }
 
 func resolveRipgrep() string {
 	if p, err := exec.LookPath("rg"); err == nil {
 		return p
 	}
-	if os.Getenv("NORMA_RIPGREP_NO_INSTALL") != "" {
+	if os.Getenv("NORMA_RIPGREP_INSTALL") == "" || os.Getenv("NORMA_RIPGREP_NO_INSTALL") != "" {
 		return ""
 	}
 	return installRipgrepViaNpm()
@@ -61,20 +90,25 @@ func installRipgrepViaNpm() string {
 	if _, err := exec.LookPath("npm"); err != nil {
 		return "" // no npm → Go fallback
 	}
-	cmd := exec.Command("npm", "install", "-g", "@vscode/ripgrep")
+	ctx, cancel := context.WithTimeout(context.Background(), ripgrepInstallTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "npm", "install", "-g", "--no-audit", "--no-fund", ripgrepNPMPackage)
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		return ""
 	}
 	if p, err := exec.LookPath("rg"); err == nil {
 		return p
 	}
-	return npmGlobalRipgrep()
+	return npmGlobalRipgrep(ctx)
 }
 
 // npmGlobalRipgrep locates the rg binary vendored by @vscode/ripgrep in the npm
 // global root (it exposes no `rg` command, so we resolve the path directly).
-func npmGlobalRipgrep() string {
-	out, err := exec.Command("npm", "root", "-g").Output()
+func npmGlobalRipgrep(ctx context.Context) string {
+	cmd := exec.CommandContext(ctx, "npm", "root", "-g")
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -100,9 +134,14 @@ type ripgrepReq struct {
 }
 
 // runWithRipgrep runs the query through the rg binary and formats the result.
-// Returns ok=false when rg failed for a real reason (not "no matches"), so the
-// caller falls back to the Go implementation.
-func runWithRipgrep(rg string, r ripgrepReq, tc *ToolContext) (Result, bool) {
+// Returns ok=false when rg failed for a real reason (not "no matches", not a
+// timeout or cancellation), so the caller falls back to the Go implementation.
+//
+// The search runs under ctx and ripgrepTimeout, and its output is streamed and
+// bounded: reading stops, and rg is killed, as soon as offset+head_limit results
+// are in hand or maxRGOutputBytes have been read, so a pattern matching a huge
+// tree cannot grow memory without limit.
+func runWithRipgrep(ctx context.Context, rg string, r ripgrepReq, tc *ToolContext) (Result, bool) {
 	args := []string{"--color", "never"}
 	if r.ignoreCase {
 		args = append(args, "-i")
@@ -145,32 +184,123 @@ func runWithRipgrep(rg string, r ripgrepReq, tc *ToolContext) (Result, bool) {
 	// `-e pattern --` keeps a pattern/path starting with '-' from being read as a flag.
 	args = append(args, "-e", r.pattern, "--", target)
 
-	cmd := exec.Command(rg, args...)
+	rctx, cancel := context.WithTimeout(ctx, ripgrepTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(rctx, rg, args...)
 	cmd.Dir = dir
-	out, err := cmd.Output()
+	cmd.WaitDelay = 2 * time.Second // never wait on pipes a killed rg left open
+	var stderr limitedBuffer
+	stderr.max = maxRGStderrBytes
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() == 1 {
-			return Text("No matches found"), true // rg exit 1 = no matches
-		}
-		return Result{}, false // real failure → Go fallback
+		return Result{}, false
 	}
-	trimmed := strings.TrimRight(string(out), "\n")
-	if trimmed == "" {
-		return Text("No matches found"), true
+	if err := cmd.Start(); err != nil {
+		return Result{}, false
 	}
-	lines := strings.Split(trimmed, "\n")
+
 	headLimit := 250
 	if r.headLimit != nil {
 		headLimit = *r.headLimit
 	}
-	kept, more := applyHeadOffset(lines, headLimit, r.offset)
-	res := strings.Join(kept, "\n")
-	if len(kept) > 0 {
-		res += "\n"
+	var (
+		kept      []string
+		seen      int
+		total     int
+		more      bool // stopped because more results exist beyond the limit
+		truncated bool // stopped because the byte cap was reached
+	)
+	br := bufio.NewReaderSize(stdout, 64<<10)
+read:
+	for {
+		line, err := readCappedLine(br, maxRGLineBytes)
+		if err != nil {
+			break
+		}
+		seen++
+		total += len(line) + 1
+		if total > maxRGOutputBytes {
+			truncated = true
+			break read
+		}
+		if seen <= r.offset {
+			continue
+		}
+		if headLimit > 0 && len(kept) >= headLimit {
+			more = true
+			break read
+		}
+		kept = append(kept, line)
 	}
-	if more > 0 {
-		res += fmt.Sprintf("... [%d more result(s) — page with offset=%d, or head_limit=0 for all] ...\n", more, r.offset+len(kept))
+	stoppedEarly := more || truncated
+	if stoppedEarly {
+		cancel() // kill rg: we have all we will use
+	}
+	waitErr := cmd.Wait()
+	if !stoppedEarly && waitErr != nil {
+		if ctx.Err() != nil {
+			return Errorf("Error: search cancelled: " + ctx.Err().Error()), true
+		}
+		if rctx.Err() != nil {
+			return Errorf(fmt.Sprintf("Error: search timed out after %s; narrow the pattern or path", ripgrepTimeout)), true
+		}
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) && ee.ExitCode() == 1 && len(kept) == 0 {
+			return Text("No matches found"), true // rg exit 1 = no matches
+		}
+		return Result{}, false // real failure → Go fallback
+	}
+	if len(kept) == 0 {
+		return Text("No matches found"), true
+	}
+	res := strings.Join(kept, "\n") + "\n"
+	if more {
+		res += fmt.Sprintf("... [more result(s) available — page with offset=%d, or head_limit=0 for all] ...\n", r.offset+len(kept))
+	}
+	if truncated {
+		res += fmt.Sprintf("... [output stopped at %d MiB; narrow the pattern, path or glob] ...\n", maxRGOutputBytes>>20)
 	}
 	return Text(Capture(tc, res)), true
+}
+
+// readCappedLine reads one line, keeping at most max bytes of it and discarding
+// the rest, so a single enormous line cannot exhaust memory.
+func readCappedLine(br *bufio.Reader, max int) (string, error) {
+	var sb []byte
+	for {
+		part, isPrefix, err := br.ReadLine()
+		if err != nil {
+			if len(sb) > 0 && err == io.EOF {
+				return string(sb), nil
+			}
+			return "", err
+		}
+		if room := max - len(sb); room > 0 {
+			if len(part) > room {
+				part = part[:room]
+			}
+			sb = append(sb, part...)
+		}
+		if !isPrefix {
+			return string(sb), nil
+		}
+	}
+}
+
+// limitedBuffer keeps the first max bytes written and drops the rest.
+type limitedBuffer struct {
+	buf []byte
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - len(b.buf); room > 0 {
+		if len(p) > room {
+			b.buf = append(b.buf, p[:room]...)
+		} else {
+			b.buf = append(b.buf, p...)
+		}
+	}
+	return len(p), nil
 }

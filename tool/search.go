@@ -167,7 +167,7 @@ func NewGrep() CoreTool {
 	})
 }
 
-func runGrep(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
+func runGrep(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		Pattern    string `json:"pattern"`
 		Path       string `json:"path"`
@@ -185,6 +185,11 @@ func runGrep(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return Result{}, err
+	}
+	if tc != nil && tc.Exec != nil {
+		// Defence in depth: the harness refuses Grep under a backend, but a caller
+		// that invokes the tool directly must not reach host rg or npm either.
+		return Errorf("Error: " + BackendRefusal("Grep")), nil
 	}
 	before, after := in.Before, in.After
 	if in.Context > 0 {
@@ -224,7 +229,7 @@ func runGrep(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 
 	// Prefer the ripgrep binary when available; fall back to the Go walk below.
 	if rg := RipgrepPath(); rg != "" {
-		if res, ok := runWithRipgrep(rg, ripgrepReq{
+		if res, ok := runWithRipgrep(ctx, rg, ripgrepReq{
 			pattern: in.Pattern, glob: in.Glob, typ: in.Type, mode: mode,
 			ignoreCase: in.IgnoreCase, multiline: in.Multiline, showLines: showLines,
 			before: before, after: after, root: root, headLimit: in.HeadLimit, offset: in.Offset,
@@ -252,6 +257,9 @@ func runGrep(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 	}
 	if info.IsDir() {
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err() // stop walking; reported below
+			}
 			if err != nil {
 				return nil
 			}
@@ -286,6 +294,9 @@ func runGrep(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 		})
 	} else {
 		scan(root, filepath.Dir(root))
+	}
+	if err := ctx.Err(); err != nil {
+		return Errorf("Error: search cancelled: " + err.Error()), nil
 	}
 	note := skippedNote(skipped)
 	if len(results) == 0 {

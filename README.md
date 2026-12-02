@@ -179,6 +179,12 @@ it did not search in a trailing `N file(s) skipped, not searched: ...` line
 in use it does the searching and the cap does not apply. Symlinks are followed
 and the target is checked.
 
+## Grep and ripgrep
+
+Grep uses a `ripgrep` binary only if `rg` is **already on PATH**; otherwise it uses the pure-Go search. Nothing is installed implicitly. Earlier versions ran an unpinned `npm install -g @vscode/ripgrep` when `rg` was missing; that is now opt-in: set `NORMA_RIPGREP_INSTALL=1` to run `npm install -g @vscode/ripgrep@1.18.0` (exact version, bounded to three minutes; any failure, including no npm or no network, falls back to the Go search). `NORMA_RIPGREP_NO_INSTALL=1` still disables it and wins over the opt-in; `NORMA_DISABLE_RIPGREP=1` forces the Go search. Hosts that relied on the automatic install should install `rg` themselves or set the opt-in.
+
+A ripgrep search runs under the tool call's context (cancelling the call kills it) and a 60 second limit, and its output is streamed and bounded: reading stops and `rg` is killed once `offset + head_limit` results are in hand ("more result(s) available, page with offset=N") or 8 MiB have been read; one line is kept to at most 64 KiB. The Go search also stops when the call is cancelled. Under an `ExecBackend`, Grep is refused before any of this runs, so no host `rg` or `npm` is invoked.
+
 ## web_search private addresses
 
 `WebSearchConfig.AllowPrivate` lets the DeepSeek-format backend reach private
