@@ -99,6 +99,66 @@ type PTYProcess interface {
 	Kill() error
 }
 
+// StdioBackend is the optional capability of an ExecBackend to run a program with
+// separate stdin and stdout pipes, which is what an MCP stdio server needs (the
+// protocol runs over stdout, so it must not be merged with stderr as ExecSpec's
+// Output is). A backend without it is refused for MCP stdio servers started
+// through mcp.NewStdioClientWith: they are never started on the host instead.
+type StdioBackend interface {
+	StartStdio(ctx context.Context, spec StdioSpec) (StdioProcess, error)
+}
+
+// StdioSpec describes one program. Command and Args are an argv, not a shell
+// line. Env is KEY=VALUE entries only (the SDK's non-interactive defaults plus
+// what the caller passed), never the host environment. MemoryLimit is set under
+// required resource enforcement (see ExecSpec.MemoryLimit).
+type StdioSpec struct {
+	Command     string
+	Args        []string
+	Env         []string
+	MemoryLimit uint64
+}
+
+// StdioProcess is a running program with piped stdio.
+//
+// The ctx given to StartStdio carries the caller's values but is never cancelled
+// (the server outlives the call that started it); only Kill, or the program
+// exiting on its own, ends the server.
+//
+// Ownership and cancellation:
+//   - The SDK owns Stdin and closes it to signal EOF; it reads Stdout until it
+//     fails. Stderr is the backend's to handle (log or discard) and must never
+//     appear on Stdout.
+//   - Wait returns the exit code once the program has exited; the SDK calls it
+//     from its own goroutine right after the start.
+//   - Kill terminates the program and everything it started, including
+//     descendants that left its process group where the backend can reach them.
+//     It is idempotent, safe to call concurrently with reads, writes and Wait,
+//     and must unblock a write to Stdin and a read from Stdout that are in
+//     progress; Close, a failed or stuck write and a failed handshake all end up
+//     in Kill.
+type StdioProcess interface {
+	Stdin() io.WriteCloser
+	Stdout() io.Reader
+	Wait() (exitCode int, err error)
+	Kill() error
+}
+
+// BackendEnv is the environment sent to a backend: the SDK's non-interactive
+// defaults plus the caller's explicit entries, with no host environment.
+func BackendEnv(extra []string) []string { return backendEnv(extra) }
+
+// RequireBackendResources verifies, for a caller that starts programs through b
+// itself (MCP), what required resource enforcement needs of a backend, and
+// returns the memory limit to pass to it. See ResourceEnforcer.
+func RequireBackendResources(b ExecBackend) (uint64, error) {
+	pol, err := checkRequiredResources(b)
+	if err != nil {
+		return 0, err
+	}
+	return pol.PerTask, nil
+}
+
 // ErrBackendUnsupported is wrapped by errors reporting that a tool cannot run
 // under the configured execution backend yet.
 var ErrBackendUnsupported = errors.New("not supported by the configured execution backend")

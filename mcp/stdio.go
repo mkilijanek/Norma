@@ -2,12 +2,16 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os/exec"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/mkilijanek/Norma/internal/envscrub"
+	"github.com/mkilijanek/Norma/tool"
 )
 
 // Shutdown timing for a stdio server: after its stdin is closed it gets
@@ -57,6 +61,137 @@ func (s *stdioCloser) Close() error {
 	return nil
 }
 
+// StdioOptions selects where an MCP stdio server runs and under which resource
+// policy. The zero value is a local process with best-effort behaviour, exactly
+// what NewStdioClient does.
+type StdioOptions struct {
+	// Backend, when set, starts the server through it instead of on the host. It is
+	// a selection: a backend that does not implement tool.StdioBackend, or that
+	// fails, is an error, and the server is never started locally. Pass the same
+	// backend the session uses (agentcore.Options.ExecBackend).
+	Backend tool.ExecBackend
+	// RequireResourceControl makes resource enforcement mandatory (also
+	// NORMA_RESOURCE_ENFORCEMENT=required). A local MCP server runs outside any
+	// cgroup, so it is refused; a backend must implement tool.ResourceEnforcer and
+	// report true, and receives the limit in StdioSpec.MemoryLimit.
+	RequireResourceControl bool
+}
+
+// NewStdioClientWith is NewStdioClient with a choice of where the server runs.
+//
+// With a backend, ctx bounds the handshake and the start itself; the server
+// outlives it until Close. A failed handshake, a failed or stuck write, and Close
+// all end in the backend's Kill, which owns the whole process tree (see
+// tool.StdioProcess).
+func NewStdioClientWith(ctx context.Context, opts StdioOptions, server, command string, env map[string]string, args ...string) (*Client, error) {
+	if err := validateEnv(server, env); err != nil {
+		return nil, err
+	}
+	required, err := tool.ResourceControlRequired(opts.RequireResourceControl)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Backend == nil {
+		if required {
+			return nil, fmt.Errorf("mcp server %q: %w: a local MCP stdio server runs outside any cgroup; start it through an execution backend that enforces limits", server, tool.ErrResourceControl)
+		}
+		return startLocalStdio(ctx, server, command, env, args...)
+	}
+	sb, ok := opts.Backend.(tool.StdioBackend)
+	if !ok {
+		return nil, fmt.Errorf("mcp server %q: stdio servers are %w: the backend does not implement StdioBackend", server, tool.ErrBackendUnsupported)
+	}
+	var limit uint64
+	if required {
+		if limit, err = tool.RequireBackendResources(opts.Backend); err != nil {
+			return nil, fmt.Errorf("mcp server %q: %w", server, err)
+		}
+	}
+	names := make([]string, 0, len(env))
+	for k := range env {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var kv []string
+	for _, k := range names {
+		kv = append(kv, k+"="+env[k])
+	}
+	spec := tool.StdioSpec{Command: command, Args: append([]string(nil), args...), Env: tool.BackendEnv(kv), MemoryLimit: limit}
+
+	// The start is bounded by ctx: a backend that hangs in StartStdio is
+	// abandoned, and whatever it eventually returns is killed.
+	type started struct {
+		p   tool.StdioProcess
+		err error
+	}
+	ch := make(chan started, 1)
+	go func() {
+		p, err := sb.StartStdio(context.WithoutCancel(ctx), spec)
+		if err == nil && p == nil {
+			err = errors.New("backend returned no process")
+		}
+		ch <- started{p, err}
+	}()
+	var proc tool.StdioProcess
+	select {
+	case s := <-ch:
+		if s.err != nil {
+			return nil, fmt.Errorf("mcp server %q: execution backend: %w", server, s.err)
+		}
+		proc = s.p
+	case <-ctx.Done():
+		go func() {
+			if s := <-ch; s.err == nil {
+				_ = s.p.Kill()
+				_, _ = s.p.Wait() // every started process is waited for
+			}
+		}()
+		return nil, ctx.Err()
+	}
+	closer := newRemoteCloser(proc)
+	c := &Client{
+		server: server,
+		conn:   newConn(proc.Stdout(), proc.Stdin(), func() { _ = proc.Stdin().Close(); _ = proc.Kill() }),
+		closer: closer,
+	}
+	if err := c.initialize(ctx); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// remoteCloser shuts down a server started through a backend: close stdin, allow
+// stdioGrace to exit, Kill the tree, and wait up to stdioReap for Wait.
+type remoteCloser struct {
+	proc tool.StdioProcess
+	once sync.Once
+	done chan struct{} // closed when Wait has returned
+}
+
+func newRemoteCloser(p tool.StdioProcess) *remoteCloser {
+	r := &remoteCloser{proc: p, done: make(chan struct{})}
+	go func() { _, _ = p.Wait(); close(r.done) }()
+	return r
+}
+
+// Close is idempotent and safe for concurrent use; later calls wait for the first.
+func (r *remoteCloser) Close() error {
+	r.once.Do(func() {
+		_ = r.proc.Stdin().Close()
+		select {
+		case <-r.done:
+		case <-time.After(stdioGrace):
+		}
+		_ = r.proc.Kill() // also after a clean exit, so background children do not leak
+		select {
+		case <-r.done:
+		case <-time.After(stdioReap):
+		}
+	})
+	return nil
+}
+
 // NewStdioClient spawns an MCP server as a subprocess, performs the handshake,
 // and returns a connected Client (FR-10.1). Call Close to terminate it: stdin is
 // closed, the server gets a short grace period, then its process group is killed.
@@ -70,9 +205,10 @@ func (s *stdioCloser) Close() error {
 // a server that stops reading its input is bounded and, when it cannot proceed,
 // ends the connection and kills the server rather than blocking the caller.
 func NewStdioClient(ctx context.Context, server, command string, env map[string]string, args ...string) (*Client, error) {
-	if err := validateEnv(server, env); err != nil {
-		return nil, err
-	}
+	return NewStdioClientWith(ctx, StdioOptions{}, server, command, env, args...)
+}
+
+func startLocalStdio(ctx context.Context, server, command string, env map[string]string, args ...string) (*Client, error) {
 	cmd := exec.Command(command, args...)
 	if len(env) > 0 || envscrub.Enabled() {
 		cmd.Env = envscrub.Environ()
