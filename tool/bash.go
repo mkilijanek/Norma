@@ -117,7 +117,7 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 			t.ID, t.OutputPath, t.ID)), nil
 	}
 
-	t, finished, output, err := tc.Tasks.RunForeground(ctx, spec, timeout)
+	t, finished, _, err := tc.Tasks.RunForeground(ctx, spec, timeout)
 	if err != nil {
 		if t != nil {
 			tc.Tasks.Forget(t.ID)
@@ -126,7 +126,7 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 	}
 	if finished {
 		info, _ := tc.Tasks.Get(t.ID)
-		output = captureTaskOutput(tc.Tasks, tc, t.ID)
+		output := captureTaskOutput(tc.Tasks, tc, t.ID)
 		tc.Tasks.Forget(t.ID)
 		return foregroundResult(output, info)
 	}
