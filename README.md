@@ -98,6 +98,15 @@ processes itself: run them as an unprivileged user (see `TaskDir`) when the
 model may be steered by untrusted content.
 Variables passed explicitly (task `Env`, MCP `env`) are always kept.
 
+An MCP server's `env` map may not set names that change which code the server
+loads or runs: `PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `NODE_PATH`,
+`PYTHONSTARTUP`/`PYTHONPATH`/`PYTHONHOME`, `BASH_ENV`, `ENV`, `IFS`, `PERL5OPT`,
+`PERL5LIB`, `RUBYOPT`, `RUBYLIB`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`,
+`JDK_JAVA_OPTIONS`, `GCONV_PATH`. `NewStdioClient` returns an error before
+starting the process; list a name in `NORMA_MCP_ENV_ALLOW=NAME1,NAME2` to permit
+it. Malformed names (empty, or containing `=`, whitespace or NUL) are always
+refused. This matters when a model can edit MCP configuration.
+
 ## WebFetch network guard
 
 WebFetch refuses direct connections to loopback, private, link-local (including
