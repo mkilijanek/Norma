@@ -133,6 +133,13 @@ type Options struct {
 	// WebFetchDisableDirectRetry turns off WebFetch's direct (no-proxy) retry
 	// after a proxy-caused failure. false keeps the retry.
 	WebFetchDisableDirectRetry bool
+	// WebFetchStrict selects WebFetch's strict network mode (also
+	// NORMA_WEBFETCH_STRICT=1): a WebFetchProxy or WebFetchDialContext is
+	// required (NewSessionE returns an error otherwise), environment proxy
+	// variables are ignored, there is never a direct retry, and redirects are
+	// hop-limited and refused toward literal non-public addresses. Not a
+	// substitute for egress enforcement outside the process.
+	WebFetchStrict bool
 	// EnableWebSearch adds the network-facing web_search tool (permission-gated).
 	EnableWebSearch bool
 	// WebSearchBackend selects the search backend: "ddgs" (DuckDuckGo, no key),
@@ -382,7 +389,13 @@ func newSession(opts Options) (*Session, error) {
 		tools = append(tools, opts.Skills.Tool())
 	}
 	if opts.EnableWebFetch {
-		tools = append(tools, tool.NewWebFetch(tool.WebFetchConfig{Proxy: opts.WebFetchProxy, CACert: opts.WebFetchCACert, InsecureTLS: opts.WebFetchInsecureTLS, CheckRedirect: opts.WebFetchCheckRedirect, DialContext: opts.WebFetchDialContext, DisableDirectRetry: opts.WebFetchDisableDirectRetry}))
+		wf := tool.WebFetchConfig{Proxy: opts.WebFetchProxy, CACert: opts.WebFetchCACert, InsecureTLS: opts.WebFetchInsecureTLS, CheckRedirect: opts.WebFetchCheckRedirect, DialContext: opts.WebFetchDialContext, DisableDirectRetry: opts.WebFetchDisableDirectRetry, Strict: opts.WebFetchStrict}
+		if err := tool.ValidateWebFetchConfig(wf); errors.Is(err, tool.ErrWebFetchStrictPolicy) && s.initErr == nil {
+			// Strict mode with no policy is a configuration error, not something to
+			// discover on first use. Other config problems keep their tool-time error.
+			s.initErr = fmt.Errorf("agentcore: %w", err)
+		}
+		tools = append(tools, tool.NewWebFetch(wf))
 	}
 	if opts.EnableWebSearch {
 		// A misconfigured backend (unknown name, or brave-free without a key)

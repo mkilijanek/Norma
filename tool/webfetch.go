@@ -69,6 +69,25 @@ type WebFetchConfig struct {
 	// without Proxy or CACert: with DialContext set (and no InsecureTLS) it uses
 	// the http.DefaultTransport clone, keep-alive disabled.
 	DisableDirectRetry bool
+	// Strict selects the strict network mode, also enabled by
+	// NORMA_WEBFETCH_STRICT=1. It exists so egress policy is something the host
+	// supplies and the tool enforces, never something the tool infers:
+	//   - a Proxy or a DialContext is required; without one the tool refuses to
+	//     run (and agentcore.NewSessionE returns the error). Nothing is derived
+	//     from the environment;
+	//   - environment proxy variables (HTTP_PROXY, ...) are ignored; the only
+	//     proxy is Proxy;
+	//   - there is never a direct (unproxied) retry, whatever DisableDirectRetry
+	//     says: a failed proxied fetch fails;
+	//   - every redirect hop passes the same client, is limited to 10 hops, and is
+	//     refused if it targets a literal non-public address or "localhost" (unless
+	//     AllowPrivate), before CheckRedirect runs; the initial URL gets the same
+	//     check.
+	// The literal-address check is defence in depth, not egress enforcement: a
+	// proxy or dialer resolves names itself, and only the network (firewall,
+	// egress proxy, VM policy) can enforce where traffic may go. Default (non
+	// strict) behaviour is unchanged.
+	Strict bool
 }
 
 // NewWebFetch builds the WebFetch tool: fetches a URL over HTTP(S) and returns
@@ -116,6 +135,9 @@ func validateFetchConfig(cfg WebFetchConfig) error {
 	if err := validateUserAgent(cfg.CustomUserAgent, cfg.UserAgent); err != nil {
 		return err
 	}
+	if cfg.strict() && cfg.Proxy == "" && cfg.DialContext == nil {
+		return ErrWebFetchStrictPolicy
+	}
 	if cfg.Proxy != "" {
 		pu, err := url.Parse(cfg.Proxy)
 		if err != nil {
@@ -144,6 +166,9 @@ func validateFetchConfig(cfg WebFetchConfig) error {
 
 // newFetchClient returns an HTTP client honoring the proxy / TLS config.
 func newFetchClient(cfg WebFetchConfig) *http.Client {
+	if cfg.strict() {
+		return newStrictClient(cfg)
+	}
 	guarded := false
 	guard := cfg.DialContext == nil && cfg.Proxy == "" && !cfg.AllowPrivate && !allowPrivateEnv()
 	if cfg.Proxy == "" && !cfg.InsecureTLS && cfg.CACert == "" {
@@ -179,6 +204,12 @@ func newFetchClient(cfg WebFetchConfig) *http.Client {
 			tr.Proxy = http.ProxyURL(pu)
 		}
 	}
+	applyTLS(tr, cfg)
+	return &http.Client{Transport: tr, CheckRedirect: cfg.CheckRedirect}
+}
+
+// applyTLS installs the InsecureTLS / CACert settings on tr.
+func applyTLS(tr *http.Transport, cfg WebFetchConfig) {
 	switch {
 	case cfg.InsecureTLS:
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
@@ -195,15 +226,14 @@ func newFetchClient(cfg WebFetchConfig) *http.Client {
 			}
 		}
 	}
-	return &http.Client{Transport: tr, CheckRedirect: cfg.CheckRedirect}
 }
 
 // newDirectClient returns the direct (no-proxy) retry client, carrying the same
 // TLS skip, CheckRedirect and DialContext as the primary client. It returns nil
 // when no proxy is configured or DisableDirectRetry is set (no retry is made).
 func newDirectClient(cfg WebFetchConfig) *http.Client {
-	if cfg.Proxy == "" || cfg.DisableDirectRetry {
-		return nil
+	if cfg.Proxy == "" || cfg.DisableDirectRetry || cfg.strict() {
+		return nil // strict mode never falls back to a direct request
 	}
 	return newFetchClient(WebFetchConfig{InsecureTLS: cfg.InsecureTLS, CheckRedirect: cfg.CheckRedirect, DialContext: cfg.DialContext})
 }
@@ -294,6 +324,13 @@ func webFetchRunner(cfg WebFetchConfig) func(context.Context, json.RawMessage, *
 		if !strings.HasPrefix(in.URL, "http://") && !strings.HasPrefix(in.URL, "https://") {
 			return Errorf("Error: url must start with http:// or https://"), nil
 		}
+		if cfg.strict() {
+			if u, perr := url.Parse(in.URL); perr != nil {
+				return Errorf("Error: invalid url: " + perr.Error()), nil
+			} else if why := strictDestinationDenied(u.Hostname(), cfg.AllowPrivate || allowPrivateEnv()); why != "" {
+				return Errorf("Error: WebFetch strict network mode refuses " + in.URL + ": " + why), nil
+			}
+		}
 		if ext := staticAssetExt(in.URL); ext != "" {
 			return Errorf("Error: WebFetch does not fetch static assets (" + ext + " file). It reads HTML pages, documentation, and API responses — not linked resources like scripts, styles, images, or fonts. Fetch the page that references this asset instead."), nil
 		}
@@ -319,6 +356,9 @@ func webFetchRunner(cfg WebFetchConfig) func(context.Context, json.RawMessage, *
 			}
 		}
 		if err != nil {
+			if cfg.strict() && cfg.Proxy != "" && proxyLikelyErr(err) {
+				err = fmt.Errorf("%w (strict network mode: not retried without the proxy)", err)
+			}
 			return Errorf("Error fetching URL: " + err.Error()), nil
 		}
 		defer resp.Body.Close()

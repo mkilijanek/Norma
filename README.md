@@ -261,6 +261,19 @@ type ExecProcess interface { Wait() (exitCode int, err error); Kill() error }
 - With `DisableBackgroundTasks` (or the global env switch) a backend session still runs foreground Bash through the backend; `run_in_background`, auto-backgrounding and Monitor are refused.
 - A subagent or coordinator worker without a session manager runs Bash through a short-lived foreground-only manager carrying the same backend.
 
+## WebFetch strict network mode
+
+By default WebFetch keeps its standalone behaviour: it works with no configuration, applies an SSRF guard to direct connections, honours the environment's proxy variables, and, when a `Proxy` is configured and a proxy-caused error occurs (closed tunnel, refused CONNECT, TLS mismatch), retries once **without the proxy** unless `DisableDirectRetry` is set. That retry bypasses the proxy and anything it enforces.
+
+For deployments where egress policy is enforced outside the process, set `WebFetchConfig.Strict` (`agentcore.Options.WebFetchStrict`, or `NORMA_WEBFETCH_STRICT=1`):
+
+- **A host-supplied policy is required.** A `Proxy` or a `DialContext` must be configured. Without either, the tool refuses to run and `agentcore.NewSessionE` returns `ErrWebFetchStrictPolicy`; nothing is inferred from the environment.
+- **Environment proxy variables are ignored.** The only proxy is `Proxy`.
+- **No direct fallback, ever.** A failed proxied fetch fails ("not retried without the proxy"); `DisableDirectRetry` is irrelevant.
+- **Redirects** pass through the same client, are limited to 10 hops, and are refused (before `CheckRedirect` runs) when they point at a literal non-public address (loopback, private, link-local incl. the cloud metadata address, CGNAT, multicast) or `localhost`, unless `AllowPrivate` is set. The initial URL gets the same check. Your `CheckRedirect` still sees and can veto every allowed hop.
+
+This is **not egress enforcement**. A proxy or dialer resolves names itself; the literal-address check only catches what is written in the URL, and does not cover alternative encodings of an address or a name that resolves to a private one. Enforcing where traffic may go has to happen in the network (a firewall, an egress proxy, VM policy). The mode only guarantees that the SDK does not route around the policy you configured. WebFetch runs from the host process; it is not routed through an `ExecBackend`.
+
 ## Deferred tools and authorization
 
 `ExecuteExtraTool` does not run its target itself. The harness hands the call back to its own pipeline, so a deferred tool is authorized, hooked and run exactly like a direct call, under its own name: its schema is validated, deny rules and the permission mode apply to it, its own `CheckPermissions` and your approval callback see it (one prompt, naming the target), and pre/post hooks fire with the target's name in addition to the invoker's. Unlocking a tool (`SearchExtraTools`) only lets the model name it; it grants no permission. Output is capped and framed once, on the invoker's result. `ExecuteExtraTool` cannot invoke itself, and used without a harness dispatcher (`ToolContext.Dispatch`) it refuses rather than calling the tool unchecked.
