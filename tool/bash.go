@@ -126,20 +126,9 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 	}
 	if finished {
 		info, _ := tc.Tasks.Get(t.ID)
+		output = captureTaskOutput(tc.Tasks, tc, t.ID)
 		tc.Tasks.Forget(t.ID)
-		if info.KillReason != "" {
-			return Errorf(fmt.Sprintf("%s\n\n[%s]", Capture(tc, output), info.KillReason)), nil
-		}
-		if info.Status == TaskFailed {
-			if strings.TrimSpace(output) == "" {
-				output = "(no output)"
-			}
-			return Errorf(fmt.Sprintf("%s\n\n[exit code %d]", Capture(tc, output), info.ExitCode)), nil
-		}
-		if strings.TrimSpace(output) == "" {
-			output = "(command produced no output)"
-		}
-		return Text(Capture(tc, output)), nil
+		return foregroundResult(output, info)
 	}
 
 	// Timed out while still running.
@@ -149,28 +138,62 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 			"Command still running after %s; moved to background as %s. Output file: %s\nUse TaskOutput{task_id:%q} to read its output; you are notified when it completes.",
 			timeout, t.ID, t.OutputPath, t.ID)), nil
 	}
-	out, _ := tc.Tasks.Output(t.ID, 0)
+	// Stop the writer before reading the file, so the capture is final.
 	tc.Tasks.Kill(t.ID)
+	<-t.done
+	out := captureTaskOutput(tc.Tasks, tc, t.ID)
 	tc.Tasks.Forget(t.ID)
-	return Errorf(Capture(tc, out) + fmt.Sprintf("\n\n[command timed out after %s]", timeout)), nil
+	return Errorf(out + fmt.Sprintf("\n\n[command timed out after %s]", timeout)), nil
+}
+
+// foregroundResult builds the result of a finished foreground command from its
+// captured text and final task state.
+func foregroundResult(output string, info TaskInfo) (Result, error) {
+	if info.KillReason != "" {
+		return Errorf(fmt.Sprintf("%s\n\n[%s]", output, info.KillReason)), nil
+	}
+	if info.Status == TaskFailed {
+		if strings.TrimSpace(output) == "" {
+			output = "(no output)"
+		}
+		return Errorf(fmt.Sprintf("%s\n\n[exit code %d]", output, info.ExitCode)), nil
+	}
+	if strings.TrimSpace(output) == "" {
+		output = "(command produced no output)"
+	}
+	return Text(output), nil
 }
 
 // syncManager is the process-wide task manager behind the synchronous Bash path.
 // It exists so that path gets the same memory guard (sampler + cgroup tier) as
-// background tasks. nil when it could not be created; callers then run unguarded.
-type syncBox struct {
-	once sync.Once
-	m    *Manager
-}
-
-var syncShared = &syncBox{}
+// background tasks. It returns nil when no usable manager exists; callers then
+// run unguarded, as they always did.
+//
+// Only a successfully created manager is kept, so a failed first attempt is
+// retried on the next call. Its directory is verified (and recreated, with the
+// ownership and symlink checks of construction) before every use; a directory
+// that was replaced by something unsafe makes this call fall back unguarded
+// rather than reuse the manager.
+var (
+	syncMu     sync.Mutex
+	syncShared *Manager
+)
 
 func syncManager() *Manager {
-	box := syncShared
-	box.once.Do(func() {
-		box.m, _ = NewManager(fmt.Sprintf("sync-%d", os.Getpid()))
-	})
-	return box.m
+	syncMu.Lock()
+	defer syncMu.Unlock()
+	if syncShared != nil {
+		if err := syncShared.ensureDir(); err != nil {
+			return nil
+		}
+		return syncShared
+	}
+	m, err := NewManager(fmt.Sprintf("sync-%d", os.Getpid()))
+	if err != nil {
+		return nil
+	}
+	syncShared = m
+	return m
 }
 
 // runBashSync runs the command to completion, blocking. It is used when no task
@@ -185,7 +208,7 @@ func runBashSync(ctx context.Context, tc *ToolContext, command string, timeout t
 	if tc != nil {
 		spec.WorkingDir, spec.Env = tc.WorkingDir, tc.Env
 	}
-	t, finished, output, err := m.RunForeground(ctx, spec, timeout)
+	t, finished, _, err := m.RunForeground(ctx, spec, timeout)
 	if t != nil {
 		defer m.Forget(t.ID)
 	}
@@ -196,25 +219,13 @@ func runBashSync(ctx context.Context, tc *ToolContext, command string, timeout t
 		return Errorf("Error: " + err.Error()), nil
 	}
 	if !finished {
-		out, _ := m.Output(t.ID, 0)
 		m.Kill(t.ID)
 		<-t.done
-		return Errorf(Capture(tc, out) + fmt.Sprintf("\n\n[command timed out after %s]", timeout)), nil
+		out := captureTaskOutput(m, tc, t.ID)
+		return Errorf(out + fmt.Sprintf("\n\n[command timed out after %s]", timeout)), nil
 	}
 	info, _ := m.Get(t.ID)
-	if info.KillReason != "" {
-		return Errorf(fmt.Sprintf("%s\n\n[%s]", Capture(tc, output), info.KillReason)), nil
-	}
-	if info.Status == TaskFailed {
-		if strings.TrimSpace(output) == "" {
-			output = "(no output)"
-		}
-		return Errorf(fmt.Sprintf("%s\n\n[exit code %d]", Capture(tc, output), info.ExitCode)), nil
-	}
-	if strings.TrimSpace(output) == "" {
-		output = "(command produced no output)"
-	}
-	return Text(Capture(tc, output)), nil
+	return foregroundResult(captureTaskOutput(m, tc, t.ID), info)
 }
 
 // runBashUnguarded is the original blocking implementation, kept for hosts where

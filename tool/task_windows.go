@@ -65,3 +65,7 @@ func isOwnSessionDir(dir string) bool {
 	ti, err := os.Lstat(filepath.Join(dir, "tasks"))
 	return err == nil && ti.IsDir()
 }
+
+// Leases are not implemented on Windows: the stale sweep relies on its age check.
+func acquireLease(string) *os.File { return nil }
+func sessionHeld(string) bool      { return false }

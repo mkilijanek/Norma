@@ -127,3 +127,37 @@ func isOwnSessionDir(dir string) bool {
 	ti, err := os.Lstat(filepath.Join(dir, "tasks"))
 	return err == nil && ti.IsDir()
 }
+
+// leaseName is the file a Manager keeps locked for as long as it lives. The
+// kernel drops the lock when the process dies, so a crashed session's directory
+// is swept and a live one (even idle, even in another process) never is.
+const leaseName = ".lease"
+
+// acquireLease takes an exclusive non-blocking flock on <sessDir>/.lease and
+// returns the open file to hold it. nil means no lease could be taken (the
+// directory is then only protected by the sweep's age check, as before).
+func acquireLease(sessDir string) *os.File {
+	f, err := os.OpenFile(filepath.Join(sessDir, leaseName), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil
+	}
+	return f
+}
+
+// sessionHeld reports whether another live Manager holds the session directory.
+func sessionHeld(sessDir string) bool {
+	f, err := os.OpenFile(filepath.Join(sessDir, leaseName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return true
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false
+}

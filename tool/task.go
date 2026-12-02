@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -216,6 +217,11 @@ type Manager struct {
 	dir     string
 	seq     int
 
+	opts      ManagerOptions // how dir was chosen, to recreate it
+	sessionID string
+	dirMu     sync.Mutex // serializes ensureDir
+	lease     *os.File   // held while the Manager lives; see acquireLease
+
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
 
@@ -268,38 +274,9 @@ func NewManagerWithOptions(sessionID string, opts ManagerOptions) (*Manager, err
 	if filepath.Base(sessionID) != sessionID || sessionID == "." || sessionID == ".." {
 		return nil, fmt.Errorf("invalid session id %q", sessionID)
 	}
-	var base, dir string
-	if opts.Dir == "" {
-		if opts.DirMode != 0 {
-			return nil, errors.New("task dir mode set without a task dir")
-		}
-		base = baseTaskDir()
-		if err := secureDir(base); err != nil {
-			return nil, err
-		}
-		dir = filepath.Join(base, sessionID, "tasks")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
-		}
-	} else {
-		mode, err := validDirMode(opts.DirMode)
-		if err != nil {
-			return nil, fmt.Errorf("task dir %s: %w", opts.Dir, err)
-		}
-		if !filepath.IsAbs(opts.Dir) {
-			return nil, fmt.Errorf("task dir %q must be an absolute path", opts.Dir)
-		}
-		base = filepath.Clean(opts.Dir)
-		if err := checkHostDir(base); err != nil {
-			return nil, err
-		}
-		sessDir := filepath.Join(base, sessionID)
-		dir = filepath.Join(sessDir, "tasks")
-		for _, d := range []string{sessDir, dir} {
-			if err := ensureDirMode(d, mode); err != nil {
-				return nil, err
-			}
-		}
+	base, dir, err := prepareTaskDirs(opts, sessionID)
+	if err != nil {
+		return nil, err
 	}
 	cleanStaleSessions(base, sessionID)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -307,6 +284,8 @@ func NewManagerWithOptions(sessionID string, opts ManagerOptions) (*Manager, err
 		tasks:      map[string]*Task{},
 		sessions:   map[string]*ptySession{},
 		dir:        dir,
+		opts:       opts,
+		sessionID:  sessionID,
 		rootCtx:    ctx,
 		rootCancel: cancel,
 		tagSeq:     fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()),
@@ -315,7 +294,80 @@ func NewManagerWithOptions(sessionID string, opts ManagerOptions) (*Manager, err
 	pol := loadMemPolicy(src)
 	m.guard = newMemGuard(ctx, src, pol, m.memKill)
 	m.cgroups = newCgroupTier(pol)
+	m.lease = acquireLease(filepath.Dir(dir))
 	return m, nil
+}
+
+// prepareTaskDirs creates (or verifies) the session's task directory under the
+// default per-user base or a host-supplied one, with the ownership, symlink and
+// mode checks described on ManagerOptions. It is used at construction and again
+// by ensureDir when the directory has disappeared.
+func prepareTaskDirs(opts ManagerOptions, sessionID string) (base, dir string, err error) {
+	if opts.Dir == "" {
+		if opts.DirMode != 0 {
+			return "", "", errors.New("task dir mode set without a task dir")
+		}
+		base = baseTaskDir()
+		if err := secureDir(base); err != nil {
+			return "", "", err
+		}
+		dir = filepath.Join(base, sessionID, "tasks")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", "", err
+		}
+		return base, dir, nil
+	}
+	mode, err := validDirMode(opts.DirMode)
+	if err != nil {
+		return "", "", fmt.Errorf("task dir %s: %w", opts.Dir, err)
+	}
+	if !filepath.IsAbs(opts.Dir) {
+		return "", "", fmt.Errorf("task dir %q must be an absolute path", opts.Dir)
+	}
+	base = filepath.Clean(opts.Dir)
+	if err := checkHostDir(base); err != nil {
+		return "", "", err
+	}
+	sessDir := filepath.Join(base, sessionID)
+	dir = filepath.Join(sessDir, "tasks")
+	for _, d := range []string{sessDir, dir} {
+		if err := ensureDirMode(d, mode); err != nil {
+			return "", "", err
+		}
+	}
+	return base, dir, nil
+}
+
+// ensureDir recreates the task directory if something removed it (a temp
+// cleaner, a test that swapped TMPDIR) and refuses anything unsafe: the same
+// ownership, symlink and mode checks as construction apply, and a directory that
+// now exists but is not a real directory is an error, never followed. Task ids
+// and live tasks of this Manager are untouched.
+func (m *Manager) ensureDir() error {
+	m.dirMu.Lock()
+	defer m.dirMu.Unlock()
+	fi, err := os.Lstat(m.dir)
+	if err == nil {
+		if !fi.IsDir() {
+			return fmt.Errorf("task directory %s is not a directory (replaced?)", m.dir)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	_, dir, err := prepareTaskDirs(m.opts, m.sessionID)
+	if err != nil {
+		return fmt.Errorf("recreating task directory: %w", err)
+	}
+	if dir != m.dir {
+		return fmt.Errorf("task directory moved from %s to %s", m.dir, dir)
+	}
+	if m.lease != nil {
+		m.lease.Close()
+	}
+	m.lease = acquireLease(filepath.Dir(m.dir))
+	return nil
 }
 
 // validDirMode checks a host-supplied directory mode: permission bits only, and
@@ -358,8 +410,8 @@ func cleanStaleSessions(base, current string) {
 		dir := filepath.Join(base, e.Name())
 		// A host-supplied base may hold unrelated directories: only remove what
 		// is shaped like a session directory this user created.
-		if !isOwnSessionDir(dir) {
-			continue
+		if !isOwnSessionDir(dir) || sessionHeld(dir) {
+			continue // not ours, or a live Manager (possibly in another process) holds it
 		}
 		if newestMTime(dir).Before(cutoff) {
 			_ = os.RemoveAll(dir)
@@ -408,6 +460,9 @@ func newestMTime(dir string) time.Time {
 // to a file; a watch goroutine records the exit status and (if backgrounded) a
 // completion notification.
 func (m *Manager) Spawn(spec SpawnSpec) (*Task, error) {
+	if err := m.ensureDir(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	m.seq++
 	id := fmt.Sprintf("task_%d", m.seq)
@@ -416,6 +471,14 @@ func (m *Manager) Spawn(spec SpawnSpec) (*Task, error) {
 	outPath := filepath.Join(m.dir, id+".output")
 	_ = os.Remove(outPath) // stale file from a reused session id; Remove never follows a symlink
 	f, err := os.OpenFile(outPath, outputFlags, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The directory vanished between ensureDir and the open (a concurrent
+		// cleaner): recreate it and try once more.
+		if derr := m.ensureDir(); derr != nil {
+			return nil, derr
+		}
+		f, err = os.OpenFile(outPath, outputFlags, 0o600)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -615,6 +678,14 @@ func (m *Manager) Background(id string) {
 	}
 }
 
+// taskByID returns the Task record for id.
+func (m *Manager) taskByID(id string) (*Task, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	return t, ok
+}
+
 // Forget removes a task from the registry and deletes its output file. Used for
 // foreground commands once their output has been returned inline.
 func (m *Manager) Forget(id string) {
@@ -791,6 +862,12 @@ func (m *Manager) Cleanup() {
 	if m.dir != "" {
 		_ = os.RemoveAll(filepath.Dir(m.dir)) // <base>/<sessionID>, not just its tasks/
 	}
+	m.dirMu.Lock()
+	if m.lease != nil {
+		m.lease.Close()
+		m.lease = nil
+	}
+	m.dirMu.Unlock()
 	if m.rootCancel != nil {
 		m.rootCancel()
 	}
