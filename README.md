@@ -220,6 +220,12 @@ that cannot be resolved are ignored.
 
 Prefer the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` environment variable. `-api-key-file PATH` (chmod 600) and `-api-key-stdin` (with `-p`) keep the key out of the process list and shell history. `-api-key KEY` still works but prints a warning, because arguments are visible to every local user through `ps` and `/proc/<pid>/cmdline`. Only one source may be given.
 
+## Deferred tools and authorization
+
+`ExecuteExtraTool` does not run its target itself. The harness hands the call back to its own pipeline, so a deferred tool is authorized, hooked and run exactly like a direct call, under its own name: its schema is validated, deny rules and the permission mode apply to it, its own `CheckPermissions` and your approval callback see it (one prompt, naming the target), and pre/post hooks fire with the target's name in addition to the invoker's. Unlocking a tool (`SearchExtraTools`) only lets the model name it; it grants no permission. Output is capped and framed once, on the invoker's result. `ExecuteExtraTool` cannot invoke itself, and used without a harness dispatcher (`ToolContext.Dispatch`) it refuses rather than calling the tool unchecked.
+
+When approval or a pre-tool hook rewrites a tool's input, the final input is validated against the schema again and passed through the permission pipeline again before the tool runs. The second pass never prompts: an approval already given covers the rewritten call, and a rewrite that would now need one is denied.
+
 ## Read confinement
 
 `Read`, `Grep` and `Glob` are read-only, but that does not make every path safe to hand to a model. Two guards apply to them:

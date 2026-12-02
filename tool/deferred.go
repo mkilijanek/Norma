@@ -255,6 +255,9 @@ func NewExecuteExtraTool(reg *Registry, unlock *UnlockSet) CoreTool {
 			if !ok {
 				return Errorf("Error: unknown tool " + args.ToolName), nil
 			}
+			if args.ToolName == ExecuteExtraToolName {
+				return Errorf("Error: " + ExecuteExtraToolName + " cannot invoke itself"), nil
+			}
 			if unlock != nil && !unlock.Has(args.ToolName) {
 				return Errorf("Error: tool " + args.ToolName +
 					" is not unlocked in this session — load the skill that provides it first."), nil
@@ -266,7 +269,14 @@ func NewExecuteExtraTool(reg *Registry, unlock *UnlockSet) CoreTool {
 			if err := ValidateInput(t.InputSchema(), params); err != nil {
 				return Errorf("Error: invalid params for " + args.ToolName + ": " + err.Error()), nil
 			}
-			return t.Call(ctx, params, tc)
+			// Unlocking is discovery only: it decides which tools the model may name,
+			// not which calls are allowed. The target is authorized, hooked and run
+			// by the caller's dispatcher under its own name. With no dispatcher this
+			// fails closed instead of calling the tool unchecked.
+			if tc == nil || tc.Dispatch == nil {
+				return Errorf("Error: " + ExecuteExtraToolName + " has no dispatcher; deferred tools run only through the harness, which authorizes them"), nil
+			}
+			return tc.Dispatch(ctx, args.ToolName, params)
 		},
 	})
 }
