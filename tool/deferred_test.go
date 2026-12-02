@@ -81,33 +81,64 @@ func TestSearchExtraTools(t *testing.T) {
 	}
 }
 
+// directDispatch stands in for the harness dispatcher in unit tests: it looks the
+// target up and calls it, with no authorization (the harness tests cover that).
+func directDispatch(reg *Registry) *ToolContext {
+	return &ToolContext{Dispatch: func(ctx context.Context, name string, in json.RawMessage) (Result, error) {
+		t, _ := reg.Get(name)
+		return t.Call(ctx, in, &ToolContext{})
+	}}
+}
+
 func TestExecuteExtraTool(t *testing.T) {
 	reg := NewRegistry(echoTool())
 	unlock := NewUnlockSet("echo")
 	exec := NewExecuteExtraTool(reg, unlock)
+	tc := directDispatch(reg)
 
 	// unlocked → runs
-	r, _ := exec.Call(context.Background(), json.RawMessage(`{"tool_name":"echo","params":{"msg":"hi"}}`), nil)
+	r, _ := exec.Call(context.Background(), json.RawMessage(`{"tool_name":"echo","params":{"msg":"hi"}}`), tc)
 	if r.IsError || r.Content[0].Text != "echo:hi" {
 		t.Fatalf("expected echo:hi, got %+v", r)
 	}
 
 	// locked → rejected
 	locked := NewExecuteExtraTool(reg, NewUnlockSet())
-	r, _ = locked.Call(context.Background(), json.RawMessage(`{"tool_name":"echo","params":{"msg":"hi"}}`), nil)
+	r, _ = locked.Call(context.Background(), json.RawMessage(`{"tool_name":"echo","params":{"msg":"hi"}}`), tc)
 	if !r.IsError || !strings.Contains(r.Content[0].Text, "not unlocked") {
 		t.Fatalf("locked tool should be rejected, got %+v", r)
 	}
 
 	// unknown tool
-	r, _ = exec.Call(context.Background(), json.RawMessage(`{"tool_name":"nope","params":{}}`), nil)
+	r, _ = exec.Call(context.Background(), json.RawMessage(`{"tool_name":"nope","params":{}}`), tc)
 	if !r.IsError || !strings.Contains(r.Content[0].Text, "unknown tool") {
 		t.Fatalf("unknown tool should error, got %+v", r)
 	}
 
 	// invalid params (missing required msg) → schema validation error
-	r, _ = exec.Call(context.Background(), json.RawMessage(`{"tool_name":"echo","params":{}}`), nil)
+	r, _ = exec.Call(context.Background(), json.RawMessage(`{"tool_name":"echo","params":{}}`), tc)
 	if !r.IsError || !strings.Contains(r.Content[0].Text, "invalid params") {
 		t.Fatalf("invalid params should error, got %+v", r)
+	}
+}
+
+// Without a dispatcher the invoker must refuse rather than call the tool
+// unchecked: unlocking is discovery, not authorization.
+func TestExecuteExtraToolFailsClosedWithoutDispatcher(t *testing.T) {
+	reg := NewRegistry(echoTool())
+	exec := NewExecuteExtraTool(reg, NewUnlockSet("echo"))
+	for _, tc := range []*ToolContext{nil, {}} {
+		r, _ := exec.Call(context.Background(), json.RawMessage(`{"tool_name":"echo","params":{"msg":"hi"}}`), tc)
+		if !r.IsError || !strings.Contains(r.Content[0].Text, "no dispatcher") {
+			t.Fatalf("want fail-closed error, got %+v", r)
+		}
+	}
+	// The invoker never runs itself.
+	reg2 := NewRegistry(echoTool())
+	self := NewExecuteExtraTool(reg2, nil)
+	reg2.Add(self)
+	r, _ := self.Call(context.Background(), json.RawMessage(`{"tool_name":"`+ExecuteExtraToolName+`","params":{}}`), directDispatch(reg2))
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "cannot invoke itself") {
+		t.Fatalf("self invocation must be refused, got %+v", r)
 	}
 }

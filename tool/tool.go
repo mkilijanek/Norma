@@ -30,6 +30,12 @@ type ToolContext struct {
 	// MaxReadFileBytes bounds the size of a file Read and Grep will load. Zero or
 	// negative keeps the default of 32 MiB.
 	MaxReadFileBytes int64
+	// Dispatch, when set by the harness, runs another registered tool under that
+	// tool's own name through the full pipeline: schema validation, permission
+	// decision, pre/post hooks. The deferred-tool invoker uses it so that the tool
+	// it runs is authorized as itself, not as the invoker. It is nil outside the
+	// harness; a caller that needs it must refuse to run without it.
+	Dispatch func(ctx context.Context, name string, input json.RawMessage) (Result, error)
 	// OutputDir, when set, makes oversized tool output spill to a file there
 	// (full content preserved) instead of being discarded by truncation; the
 	// tool returns a head + a pointer to the file. Empty disables spilling.
