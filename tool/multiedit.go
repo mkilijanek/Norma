@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -40,7 +39,7 @@ func NewMultiEdit() CoreTool {
 	})
 }
 
-func runMultiEdit(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
+func runMultiEdit(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		FilePath string `json:"file_path"`
 		Edits    []struct {
@@ -56,13 +55,16 @@ func runMultiEdit(_ context.Context, input json.RawMessage, tc *ToolContext) (Re
 		return Errorf("Error: no edits provided"), nil
 	}
 	path := resolvePath(tc, in.FilePath)
-	data, err := os.ReadFile(path)
+	data, fi, err := readForEdit(path, tc.readFileLimit())
 	if err != nil {
 		return Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
 	}
 	content := string(data)
 	total := 0
 	for i, e := range in.Edits {
+		if e.OldString == "" {
+			return Errorf(fmt.Sprintf("Error in edit %d: old_string must not be empty", i+1)), nil
+		}
 		if e.OldString == e.NewString {
 			return Errorf(fmt.Sprintf("Error in edit %d: old_string and new_string are identical", i+1)), nil
 		}
@@ -73,6 +75,13 @@ func runMultiEdit(_ context.Context, input json.RawMessage, tc *ToolContext) (Re
 		if count > 1 && !e.ReplaceAll {
 			return Errorf(fmt.Sprintf("Error in edit %d: old_string is not unique (%d matches); add context or set replace_all", i+1, count)), nil
 		}
+		n := 1
+		if e.ReplaceAll {
+			n = count
+		}
+		if grown := int64(len(content)) + int64(n)*int64(len(e.NewString)-len(e.OldString)); grown > tc.writeLimit() {
+			return Errorf(fmt.Sprintf("Error in edit %d: the file would grow to %d bytes, over the %s limit; nothing was written", i+1, grown, sizeStr(tc.writeLimit()))), nil
+		}
 		if e.ReplaceAll {
 			content = strings.ReplaceAll(content, e.OldString, e.NewString)
 		} else {
@@ -80,7 +89,7 @@ func runMultiEdit(_ context.Context, input json.RawMessage, tc *ToolContext) (Re
 		}
 		total += count
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := atomicReplace(ctx, path, []byte(content), editPerm(fi), fi); err != nil {
 		return Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 	}
 	return Text(fmt.Sprintf("Applied %d edits to %s (%d replacement(s))", len(in.Edits), in.FilePath, total)), nil

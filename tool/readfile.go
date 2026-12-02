@@ -42,24 +42,40 @@ func (e *refusedFile) Error() string { return e.msg }
 // also enforced while reading, so files that report size 0 (e.g. /proc) are
 // bounded too.
 func readRegularFile(path string, maxBytes int64) ([]byte, error) {
+	data, _, err := readRegularFileInfo(path, maxBytes)
+	return data, err
+}
+
+// readRegularFileInfo is readRegularFile that also returns the FileInfo of the
+// descriptor it read from, for callers that later need to know whether the file
+// was replaced or modified.
+func readRegularFileInfo(path string, maxBytes int64) ([]byte, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, &refusedFile{fmt.Sprintf("not a regular file (%s)", fi.Mode().Type())}
+		return nil, nil, &refusedFile{fmt.Sprintf("not a regular file (%s)", fi.Mode().Type())}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, &refusedFile{fmt.Sprintf("file larger than %d MiB; use Grep or Bash (sed -n / head) for part of it", maxBytes>>20)}
+		return nil, nil, &refusedFile{fmt.Sprintf("file larger than %s; use Grep or Bash (sed -n / head) for part of it", sizeStr(maxBytes))}
 	}
-	return data, nil
+	return data, fi, nil
+}
+
+// sizeStr renders a byte limit without rounding a small one down to "0 MiB".
+func sizeStr(n int64) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }

@@ -160,7 +160,7 @@ func NewWrite() CoreTool {
 	})
 }
 
-func runWrite(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
+func runWrite(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		FilePath string `json:"file_path"`
 		Content  string `json:"content"`
@@ -169,19 +169,27 @@ func runWrite(_ context.Context, input json.RawMessage, tc *ToolContext) (Result
 		return Result{}, err
 	}
 	path := resolvePath(tc, in.FilePath)
+	if limit := tc.writeLimit(); int64(len(in.Content)) > limit {
+		return Errorf(fmt.Sprintf("Error: content is %d bytes, larger than the %s write limit", len(in.Content), sizeStr(limit))), nil
+	}
 	existed := false
+	var expect os.FileInfo
 	if info, err := os.Stat(path); err == nil {
 		if info.IsDir() {
 			return Errorf(fmt.Sprintf("Error: %s is an existing directory, not a file.", in.FilePath)), nil
 		}
-		existed = true
+		if !info.Mode().IsRegular() {
+			// A FIFO would block the write forever; a device or socket is not a file we replace.
+			return Errorf(fmt.Sprintf("Error: %s is not a regular file (%s); refusing to write it", in.FilePath, info.Mode().Type())), nil
+		}
+		existed, expect = true, info
 	}
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return Errorf(fmt.Sprintf("Error creating directory: %v", err)), nil
 		}
 	}
-	if err := os.WriteFile(path, []byte(in.Content), 0o644); err != nil {
+	if err := atomicReplace(ctx, path, []byte(in.Content), editPerm(expect), expect); err != nil {
 		return Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 	}
 	verb := "Created"
@@ -211,7 +219,7 @@ func NewEdit() CoreTool {
 	})
 }
 
-func runEdit(_ context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
+func runEdit(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		FilePath   string `json:"file_path"`
 		OldString  string `json:"old_string"`
@@ -224,8 +232,11 @@ func runEdit(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 	if in.OldString == in.NewString {
 		return Errorf("Error: old_string and new_string are identical"), nil
 	}
+	if in.OldString == "" {
+		return Errorf("Error: old_string must not be empty"), nil
+	}
 	path := resolvePath(tc, in.FilePath)
-	data, err := os.ReadFile(path)
+	data, fi, err := readForEdit(path, tc.readFileLimit())
 	if err != nil {
 		return Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
 	}
@@ -237,13 +248,20 @@ func runEdit(_ context.Context, input json.RawMessage, tc *ToolContext) (Result,
 	if count > 1 && !in.ReplaceAll {
 		return Errorf(fmt.Sprintf("Error: old_string is not unique in %s (%d matches); add context or set replace_all", in.FilePath, count)), nil
 	}
+	n := 1
+	if in.ReplaceAll {
+		n = count
+	}
+	if grown := int64(len(content)) + int64(n)*int64(len(in.NewString)-len(in.OldString)); grown > tc.writeLimit() {
+		return Errorf(fmt.Sprintf("Error: the edit would grow %s to %d bytes, over the %s limit", in.FilePath, grown, sizeStr(tc.writeLimit()))), nil
+	}
 	var updated string
 	if in.ReplaceAll {
 		updated = strings.ReplaceAll(content, in.OldString, in.NewString)
 	} else {
 		updated = strings.Replace(content, in.OldString, in.NewString, 1)
 	}
-	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+	if err := atomicReplace(ctx, path, []byte(updated), editPerm(fi), fi); err != nil {
 		return Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 	}
 	return Text(fmt.Sprintf("Edited %s (%d replacement(s))", in.FilePath, count)), nil

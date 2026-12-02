@@ -226,6 +226,18 @@ A foreground Bash result is bounded (default 30000 characters, `ToolContext.MaxO
 
 Task directories: the synchronous-Bash manager recreates its directory (ownership, mode and symlink checks as at construction; a symlink or non-directory in its place is refused) and retries a failed first creation on the next call. Each live manager holds an `flock` lease on `<session>/.lease` (Unix), so the stale-session sweep never removes the directory of a live idle session, in this or another process; a crashed session's lease is released by the kernel and the directory is swept after the usual age.
 
+## File mutation (Write, Edit, MultiEdit)
+
+These tools read and write through bounded, atomic operations. They are **not a sandbox**: in local mode a path is still resolved by the host OS, and which paths may be touched is decided by the permission pipeline (`ProtectedPaths`, `ConfineReads`, your `CanUseTool`), not here.
+
+- **Bounded.** Edit and MultiEdit read the file through the same regular-file reader as Read: a FIFO, socket, device or directory is refused (nothing blocks), and a file over `ToolContext.MaxReadFileBytes` (default 32 MiB) is refused. That limit also caps what Write may write and how large an edit may make a file (`replace_all` growth is computed before anything is built). An empty `old_string` is refused.
+- **Atomic replacement.** The new content goes to a temporary file in the target's directory (0600, `O_EXCL`), gets the target's permission bits (0644 for a new file), is synced and renamed over the target. A write error, a full disk or a cancelled call leaves the original untouched and removes the temporary file. MultiEdit prepares all edits in memory first and replaces once, so it is all-or-nothing on disk too.
+- **Concurrent change.** The file's identity, size and mtime are recorded when it is read; if they differ at replacement time the edit is refused ("file changed while it was being edited") instead of overwriting someone else's change. A new file is published without clobbering one created in the meantime. This narrows the race window; it is not a lock.
+- **Symlinks** are followed: the file they point at is replaced and the link stays; a dangling link is refused.
+- **Not preserved:** ownership, hard links and extended attributes of an existing file (the target becomes a new inode). If the directory does not allow creating files (read-only directory, writable file), the file is edited in place, as before, which is not atomic.
+
+**Secure-profile design (not implemented here).** Stricter local path resolution cannot make host file access safe against a hostile workspace: the check and the use are separate steps. A secure profile should instead scope filesystem operations to a root the backend controls: open files relative to a directory descriptor (or a guest-side handle) with no ambient host path, perform the same bounded read, size cap, identity check and temp-and-rename inside that scope, and report failures to the model. That is the filesystem part of the execution backend (#59, after this); until it lands, file tools are refused while an `ExecBackend` is selected. The bounded-mutation tests are written against the tools' behaviour so they can be reused for a backend implementation.
+
 ## Execution backend (preview)
 
 `agentcore.Options.ExecBackend` (also `harness.QueryInput.Exec`, `subagent.Config.Exec`, `coordinator.Config.Exec`) lets a host run Bash and Monitor somewhere other than the host process tree. Nil, the default, is local execution and behaves exactly as before. The SDK has no dependency on any VM or container runtime and makes **no isolation or performance claim** about a backend; that is for the backend's implementer and its integration tests.
