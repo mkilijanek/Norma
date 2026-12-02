@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/noa"
-	"github.com/Autumn-27/norma/tool"
+	"github.com/mkilijanek/Norma/llm"
+	"github.com/mkilijanek/Norma/noa"
+	"github.com/mkilijanek/Norma/tool"
 )
 
 // compress runs one Compress call and returns the panel.

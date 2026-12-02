@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/norma/harness"
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/permission"
-	"github.com/Autumn-27/norma/tool"
+	"github.com/mkilijanek/Norma/harness"
+	"github.com/mkilijanek/Norma/llm"
+	"github.com/mkilijanek/Norma/permission"
+	"github.com/mkilijanek/Norma/tool"
 )
 
 func taskDirOptions(dir string, mode os.FileMode, id string) Options {

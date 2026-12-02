@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/norma/permission"
+	"github.com/mkilijanek/Norma/permission"
 )
 
 // catastrophicBash matches a small set of irreversibly destructive commands

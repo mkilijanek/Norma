@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Autumn-27/norma/noa"
+	"github.com/mkilijanek/Norma/noa"
 )
 
 func dirModeOf(t *testing.T, path string) os.FileMode {

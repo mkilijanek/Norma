@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/permission"
+	"github.com/mkilijanek/Norma/llm"
+	"github.com/mkilijanek/Norma/permission"
 )
 
 // A failed atomic call may still report billed usage; the loop must keep it.

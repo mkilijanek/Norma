@@ -3,9 +3,9 @@ package harness
 import (
 	"testing"
 
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/permission"
-	"github.com/Autumn-27/norma/tool"
+	"github.com/mkilijanek/Norma/llm"
+	"github.com/mkilijanek/Norma/permission"
+	"github.com/mkilijanek/Norma/tool"
 )
 
 func contextTokensInput(t *testing.T, c Compactor, nonStreaming bool) QueryInput {

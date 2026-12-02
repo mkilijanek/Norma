@@ -4,7 +4,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/norma/noa"
+	"github.com/mkilijanek/Norma/noa"
 )
 
 const (
