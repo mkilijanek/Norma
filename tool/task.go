@@ -372,9 +372,18 @@ func (m *Manager) ensureDir() error {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	_, dir, err := prepareTaskDirs(m.opts, m.sessionID)
-	if err != nil {
-		return fmt.Errorf("recreating task directory: %w", err)
+	var dir string
+	for attempt := 0; ; attempt++ {
+		_, d, err := prepareTaskDirs(m.opts, m.sessionID)
+		if err == nil {
+			dir = d
+			break
+		}
+		// A cleaner removing the tree while we recreate it surfaces as ENOENT
+		// from MkdirAll; that is transient, so try again a few times.
+		if !errors.Is(err, fs.ErrNotExist) || attempt >= 4 {
+			return fmt.Errorf("recreating task directory: %w", err)
+		}
 	}
 	if dir != m.dir {
 		return fmt.Errorf("task directory moved from %s to %s", m.dir, dir)
