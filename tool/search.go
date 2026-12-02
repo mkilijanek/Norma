@@ -228,7 +228,9 @@ func runGrep(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 	}
 
 	// Prefer the ripgrep binary when available; fall back to the Go walk below.
-	if rg := RipgrepPath(); rg != "" {
+	// Under required resource enforcement the host ripgrep process would run outside
+	// any cgroup, so the in-process search is used instead.
+	if rg := RipgrepPath(); rg != "" && !resourcesRequired(tc) {
 		if res, ok := runWithRipgrep(ctx, rg, ripgrepReq{
 			pattern: in.Pattern, glob: in.Glob, typ: in.Type, mode: mode,
 			ignoreCase: in.IgnoreCase, multiline: in.Multiline, showLines: showLines,

@@ -74,8 +74,21 @@ type Options struct {
 	// the host (file tools, Grep, interactive shell) are refused until they are
 	// routed through the backend. Subagents and coordinator workers inherit it.
 	// Nil (the default) is local execution, unchanged.
-	ExecBackend    tool.ExecBackend
-	PermissionMode permission.Mode
+	ExecBackend tool.ExecBackend
+	// RequireResourceControl makes memory enforcement mandatory (also
+	// NORMA_RESOURCE_ENFORCEMENT=required; the environment can only strengthen it).
+	// The default is best-effort: kernel cgroup limits when the host allows them,
+	// otherwise the /proc sampler alone. Required mode never falls back: NewSessionE
+	// fails when the cgroup tier cannot work on this host (or the ExecBackend does
+	// not implement tool.ResourceEnforcer and report true), and every command whose
+	// task group cannot be set up, or whose launch into it fails, is refused. Bash
+	// always goes through a manager that requires it (also with background tasks
+	// disabled and inside subagents; pass the same flag in subagent.Config and
+	// coordinator.Config), and the PTY shell is refused. Grep uses the in-process
+	// search. MCP stdio servers start from host code outside any cgroup and are NOT
+	// covered. See the README, "Resource enforcement".
+	RequireResourceControl bool
+	PermissionMode         permission.Mode
 
 	// Hooks is optional lifecycle instrumentation (Phase 3).
 	Hooks harness.HookRunner
@@ -319,12 +332,13 @@ type Session struct {
 	messages  []llm.Message
 	usage     llm.Usage
 
-	sessionID string
-	store     *transcript.Store
-	writer    *transcript.Writer
-	tasks     *tool.Manager
-	initErr   error           // construction error, reported by Prompt (see NewSession)
-	unlock    *tool.UnlockSet // deferred-tool call gate (nil when no deferred tools)
+	sessionID  string
+	store      *transcript.Store
+	writer     *transcript.Writer
+	tasks      *tool.Manager
+	requireRes bool            // effective required resource enforcement (option or env)
+	initErr    error           // construction error, reported by Prompt (see NewSession)
+	unlock     *tool.UnlockSet // deferred-tool call gate (nil when no deferred tools)
 }
 
 // NewSession builds a Session, applying defaults. It cannot return an error, so
@@ -424,14 +438,23 @@ func newSession(opts Options) (*Session, error) {
 		s.initErr = errors.New("agentcore: TaskDirMode is set without TaskDir")
 	}
 	bgOff := tool.BackgroundTasksDisabled() || opts.DisableBackgroundTasks
-	if (!bgOff || opts.ExecBackend != nil) && s.initErr == nil {
-		mgr, err := tool.NewManagerWithOptions(s.sessionID, tool.ManagerOptions{Dir: opts.TaskDir, DirMode: opts.TaskDirMode, Backend: opts.ExecBackend, ForegroundOnly: bgOff})
+	requireRes, rerr := tool.ResourceControlRequired(opts.RequireResourceControl)
+	if rerr != nil && s.initErr == nil {
+		s.initErr = fmt.Errorf("agentcore: %w", rerr)
+	}
+	s.requireRes = requireRes
+	if (!bgOff || opts.ExecBackend != nil || requireRes) && s.initErr == nil {
+		mgr, err := tool.NewManagerWithOptions(s.sessionID, tool.ManagerOptions{Dir: opts.TaskDir, DirMode: opts.TaskDirMode, Backend: opts.ExecBackend, ForegroundOnly: bgOff, RequireResourceControl: requireRes})
 		switch {
 		case err == nil:
 			s.tasks = mgr
 			if !bgOff {
 				tools = append(tools, tool.NewTaskOutput(), tool.NewTaskStop(), tool.NewTaskList(), tool.NewMonitor())
 			}
+		case errors.Is(err, tool.ErrResourceControl):
+			s.initErr = fmt.Errorf("agentcore: %w", err)
+		case requireRes:
+			s.initErr = fmt.Errorf("agentcore: task manager (required resource enforcement): %w", err)
 		case opts.ExecBackend != nil:
 			s.initErr = fmt.Errorf("agentcore: execution backend task directory: %w", err)
 		case opts.TaskDir != "":
@@ -644,6 +667,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		ConfineReads:            s.opts.ConfineReads,
 		ProtectedPaths:          s.opts.ProtectedPaths,
 		Exec:                    s.opts.ExecBackend,
+		RequireResources:        s.requireRes,
 		CanUseTool:              s.opts.CanUseTool,
 		Hooks:                   s.opts.Hooks,
 		Compactor:               s.compactor,

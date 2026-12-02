@@ -33,6 +33,12 @@ type ExecSpec struct {
 	// Output receives the command's stdout and stderr, interleaved. The SDK owns
 	// it (it is the task's output file) and closes it after Wait returns.
 	Output io.Writer
+	// MemoryLimit is the per-command memory limit in bytes when the session
+	// requires resource enforcement (zero otherwise). A backend that implements
+	// ResourceEnforcer must enforce it on the command and its descendants at its
+	// own boundary. The value is derived from the host's memory budget and the
+	// NORMA_TASK_MEM_CAP setting; a backend may apply a stricter one of its own.
+	MemoryLimit uint64
 }
 
 // ExecProcess is a running command.

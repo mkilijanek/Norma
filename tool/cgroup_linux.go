@@ -5,7 +5,9 @@ package tool
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,20 +74,33 @@ type cgroupTier struct {
 	mgr  string // parent group of this Manager; "" when setup failed
 }
 
+// setupFailed is the reason ensure() found no usable parent group.
+const setupFailed = "cannot create a task group with the memory controller (no delegated cgroup with the exact subgroup layout, or the controller cannot be enabled)"
+
 // newCgroupTier probes for a writable cgroup v2 hierarchy. nil means unavailable.
 func newCgroupTier(pol memPolicy) *cgroupTier {
+	c, _ := probeCgroupTier(pol)
+	return c
+}
+
+// probeCgroupTier is newCgroupTier that says why the tier is unavailable, for
+// required resource enforcement.
+func probeCgroupTier(pol memPolicy) (*cgroupTier, error) {
 	if !pol.enabled() {
-		return nil
+		return nil, errors.New("memory limits are disabled or the host memory budget is unknown (NORMA_TASK_MEM_CAP=off?)")
 	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(cgroupEnv))) {
 	case "0", "off", "none", "disabled", "false":
-		return nil
+		return nil, errors.New(cgroupEnv + " disables the cgroup tier")
 	}
 	base := selfCgroupV2("/sys/fs/cgroup", "/proc/self/cgroup")
-	if base == "" || syscall.Access(base, 2 /* W_OK */) != nil {
-		return nil
+	if base == "" {
+		return nil, errors.New("host is not on cgroup v2")
 	}
-	return &cgroupTier{base: base, pol: pol}
+	if syscall.Access(base, 2 /* W_OK */) != nil {
+		return nil, fmt.Errorf("own cgroup %s is not writable (no delegation)", base)
+	}
+	return &cgroupTier{base: base, pol: pol}, nil
 }
 
 // selfCgroupV2 resolves the cgroup v2 directory of the process described by
@@ -248,34 +263,47 @@ type cgroupTask struct {
 
 // prepare creates the task's group and points cmd at it. nil means "run without".
 func (c *cgroupTier) prepare(id string, cmd *exec.Cmd) *cgroupTask {
+	g, _ := c.prepareErr(id, cmd, false)
+	return g
+}
+
+// prepareErr is prepare that reports the stage that failed. With strict set a
+// missing swap limit is also a failure (when the kernel accounts swap at all, a
+// leak must not escape into swap); without it the old best-effort write is kept.
+func (c *cgroupTier) prepareErr(id string, cmd *exec.Cmd, strict bool) (*cgroupTask, error) {
 	if c == nil {
-		return nil
+		return nil, errors.New("no cgroup tier")
 	}
 	mgr := c.ensure()
 	if mgr == "" {
-		return nil
+		return nil, errors.New(setupFailed)
 	}
 	dir := filepath.Join(mgr, id)
-	if os.Mkdir(dir, 0o755) != nil {
-		return nil
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("creating task group: %w", err)
 	}
-	if writeCgroup(dir, "memory.max", strconv.FormatUint(c.pol.PerTask, 10)) != nil {
+	if err := writeCgroup(dir, "memory.max", strconv.FormatUint(c.pol.PerTask, 10)); err != nil {
 		_ = os.Remove(dir)
-		return nil
+		return nil, fmt.Errorf("setting memory.max: %w", err)
 	}
-	_ = writeCgroup(dir, "memory.swap.max", "0")  // else the limit is not a limit: a leak would just swap
+	if err := writeCgroup(dir, "memory.swap.max", "0"); err != nil && strict && !errors.Is(err, fs.ErrNotExist) {
+		// A kernel without swap accounting has no such file, and then there is
+		// nothing to limit. Any other failure leaves swap unbounded.
+		_ = os.Remove(dir)
+		return nil, fmt.Errorf("setting memory.swap.max: %w", err)
+	}
 	_ = writeCgroup(dir, "memory.oom.group", "1") // kill the whole tree, never one random process of it
 	f, err := os.Open(dir)
 	if err != nil {
 		_ = os.Remove(dir)
-		return nil
+		return nil, fmt.Errorf("opening task group: %w", err)
 	}
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.UseCgroupFD = true
 	cmd.SysProcAttr.CgroupFD = int(f.Fd())
-	return &cgroupTask{dir: dir, fd: f, limit: c.pol.PerTask}
+	return &cgroupTask{dir: dir, fd: f, limit: c.pol.PerTask}, nil
 }
 
 // started releases the directory handle once the child exists.

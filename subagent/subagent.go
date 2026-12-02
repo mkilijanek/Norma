@@ -44,6 +44,9 @@ type Config struct {
 	// Exec is the parent's execution backend, applied to every subagent so a
 	// subagent cannot run commands on the host the parent was kept off.
 	Exec tool.ExecBackend
+	// RequireResources is the parent's required resource enforcement, applied to
+	// every subagent so it cannot run a command without the mandatory controls.
+	RequireResources bool
 	// ParentMode reports the parent's current permission mode. A subagent whose
 	// definition sets no mode inherits it, and a parent in plan mode confines
 	// every subagent to plan mode. Nil means the default mode.
@@ -159,6 +162,7 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 		ConfineReads:            cfg.ConfineReads,
 		ProtectedPaths:          cfg.ProtectedPaths,
 		Exec:                    cfg.Exec,
+		RequireResources:        cfg.RequireResources,
 		CanUseTool:              cfg.CanUseTool,
 		Hooks:                   cfg.Hooks,
 	}
