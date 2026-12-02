@@ -181,6 +181,11 @@ func TestAtomicReplaceDetectsConcurrentChange(t *testing.T) {
 	// Replaced by a different inode with identical size and mtime is caught too.
 	os.WriteFile(p, []byte("original"), 0o644)
 	_, fi, _ = readForEdit(p, 1<<20)
+	// Hold the old inode with a hard link so the filesystem cannot hand the same
+	// inode number to the replacement (tmpfs and ext4 reuse freed ones at once).
+	if err := os.Link(p, p+".keep"); err != nil {
+		t.Skip(err)
+	}
 	os.Remove(p)
 	os.WriteFile(p, []byte("swapped!"), 0o644)
 	os.Chtimes(p, fi.ModTime(), fi.ModTime())
