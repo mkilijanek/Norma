@@ -44,6 +44,7 @@ type Config struct {
 	Allowed, Disallowed []string
 	ConfineReads        bool
 	ProtectedPaths      []string
+	Exec                tool.ExecBackend // the parent's execution backend, applied to every worker
 	Hooks               harness.HookRunner
 	// ToolOutputDir, MaxToolOutputChars and UntrustedOutputBoundary are passed
 	// to every worker unchanged (see subagent.Config), so worker tool output is
@@ -78,6 +79,7 @@ func (c *Config) subagentConfig() subagent.Config {
 		Disallowed:     c.Disallowed,
 		ConfineReads:   c.ConfineReads,
 		ProtectedPaths: c.ProtectedPaths,
+		Exec:           c.Exec,
 		Hooks:          c.Hooks,
 
 		ToolOutputDir:           c.ToolOutputDir,

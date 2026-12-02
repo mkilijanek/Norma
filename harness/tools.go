@@ -78,6 +78,7 @@ func (l *loop) toolContext(toolUseID string, emitProgress func(tool.ProgressInfo
 		OutputDir:      l.in.ToolOutputDir,
 		MaxOutputChars: l.in.MaxToolOutputChars,
 		Tasks:          l.in.Tasks,
+		Exec:           l.in.Exec,
 		Env:            l.in.BashEnv,
 	}
 	// Framing adds bytes after the cap; hold them back from the head budget
@@ -105,6 +106,12 @@ func (l *loop) prepare(name string, original json.RawMessage) (tool.CoreTool, js
 		return nil, nil, fmt.Sprintf("Error: unknown tool %q", name)
 	}
 	input := original
+
+	// A selected execution backend is never silently replaced by the host: tools
+	// that still read, write or search the host are refused, in every mode.
+	if l.in.Exec != nil && tool.HostBound(name) {
+		return nil, nil, "Error: " + tool.BackendRefusal(name)
+	}
 
 	// Schema validation (FR-04.5).
 	//

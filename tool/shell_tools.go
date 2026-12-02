@@ -63,6 +63,10 @@ func sessManager(tc *ToolContext) (*Manager, *Result) {
 		r := Errorf("interactive shell requires the background task manager (not enabled)")
 		return nil, &r
 	}
+	if tc.Exec != nil || tc.Tasks.backend != nil {
+		r := Errorf("Error: " + backendRefusal("the interactive shell (PTY)"))
+		return nil, &r
+	}
 	return tc.Tasks, nil
 }
 

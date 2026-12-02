@@ -43,6 +43,12 @@ func runMonitor(_ context.Context, input json.RawMessage, tc *ToolContext) (Resu
 	if tc == nil || tc.Tasks == nil {
 		return Errorf("Error: background tasks are not enabled"), nil
 	}
+	if tc.Exec != nil && tc.Tasks.backend == nil {
+		return Errorf("Error: " + backendRefusal("Monitor with a manager that has no backend")), nil
+	}
+	if tc.Tasks.fgOnly {
+		return Errorf("Error: background execution is disabled for this session"), nil
+	}
 	t, err := tc.Tasks.Spawn(SpawnSpec{
 		Command:     in.Command,
 		Description: in.Description,
