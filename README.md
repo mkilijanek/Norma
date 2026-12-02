@@ -85,6 +85,12 @@ Coverage: both provider adapters over `httptest` SSE; the loop end-to-end with a
 
 Implements the core loop, dual providers, tools, the full permission pipeline, compaction, hooks, subagents, and MCP — plus plan mode, long-term memory, the skill system, background tasks, deferred tools, transcript persistence with resume, and coordinator multi-agent orchestration.
 
+## Dependencies
+
+`go.mod` has no `replace` directives. Go ignores `replace` in dependency modules, so any replacement here would make this repository and a downstream consumer build different code. The four direct dependencies resolve to their upstream modules (`github.com/creack/pty`, `github.com/hinshun/vt10x`, `golang.org/x/net`, `gopkg.in/yaml.v3`). `scripts/consumer-parity.sh` (CI job "consumer parity") builds a throwaway module outside the checkout that imports every SDK package, then checks that each module resolves to the same version and the same `go.sum` hashes as the SDK's own graph, that it builds and vets, and that `govulncheck` is clean. Run it locally, or against a published version: `scripts/consumer-parity.sh . github.com/mkilijanek/Norma@vX.Y.Z`.
+
+The earlier owner forks of these four modules (`github.com/mkilijanek/{pty,vt10x,net,yaml}`) were compared with upstream at the pinned versions and are file-for-file identical. A `replace` to a fork also hides the module from `govulncheck`, which keys on the upstream path: with the `golang.org/x/net` replace in place it reported no vulnerabilities while upstream `x/net` v0.55.0 had several. A consumer that wants the forks must add the `replace` lines itself and accept that gap.
+
 ## Child process environment
 
 Bash tasks and MCP servers inherit the full process environment by default. To

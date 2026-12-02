@@ -67,3 +67,18 @@ jobs:
       # Exits non-zero only when a known vulnerability is actually reachable.
       - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
       - run: govulncheck ./...
+
+  # A throwaway module outside the checkout (no go.work) imports every SDK
+  # package and must resolve the same dependency versions and go.sum hashes as
+  # this repository, then build, vet and pass govulncheck. Go ignores `replace`
+  # in dependencies, so this is what a downstream user actually gets.
+  consumer-parity:
+    name: consumer parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - run: scripts/consumer-parity.sh
