@@ -79,7 +79,9 @@ func (l *loop) toolContext(toolUseID string, emitProgress func(tool.ProgressInfo
 		MaxOutputChars: l.in.MaxToolOutputChars,
 		Tasks:          l.in.Tasks,
 		Exec:           l.in.Exec,
-		Env:            l.in.BashEnv,
+
+		RequireResources: l.in.RequireResources,
+		Env:              l.in.BashEnv,
 	}
 	// Framing adds bytes after the cap; hold them back from the head budget
 	// (tools that Capture themselves see the same reduced cap).

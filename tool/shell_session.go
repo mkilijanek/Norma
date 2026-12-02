@@ -304,6 +304,9 @@ func (m *Manager) openSession(command, workDir string, env []string, rows, cols 
 	if !ptySupported() {
 		return nil, fmt.Errorf("interactive shell (PTY) is not supported on this platform")
 	}
+	if m.requireRes {
+		return nil, fmt.Errorf("interactive shell (PTY) is refused under required resource enforcement: %w", ErrResourceControl)
+	}
 	m.reapSessions()
 	if rows <= 0 {
 		rows = sessDefRows

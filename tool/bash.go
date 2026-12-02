@@ -96,6 +96,15 @@ func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 		}
 	}
 
+	// Required resource enforcement is checked first: no path below it may run the
+	// command without the mandatory controls.
+	req, rerr := requiredFor(tc)
+	if rerr != nil {
+		return Errorf("Error: command not run: " + rerr.Error()), nil
+	}
+	if req {
+		return runBashRequired(ctx, tc, in.Command, timeout, in.RunInBackground)
+	}
 	// A selected backend is never bypassed: Bash goes through a manager that
 	// carries it, never the host-side sync or unguarded paths below.
 	if tc != nil && tc.Exec != nil {
@@ -107,6 +116,34 @@ func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 	}
 	// Fallback: synchronous execution (unchanged legacy behavior).
 	return runBashSync(ctx, tc, in.Command, timeout)
+}
+
+// runBashRequired runs Bash when resource enforcement is mandatory. The session's
+// manager is used only if it requires enforcement itself (and carries the backend
+// iff one is selected); anything else, including no manager at all, gets a
+// required-mode manager. There is no unguarded or best-effort fallback: when no
+// such manager can be built the command is refused.
+func runBashRequired(ctx context.Context, tc *ToolContext, command string, timeout time.Duration, explicitBG bool) (Result, error) {
+	if tc == nil {
+		tc = &ToolContext{}
+	}
+	if tc.Tasks != nil && tc.Tasks.requireRes && (tc.Tasks.backend != nil) == (tc.Exec != nil) {
+		return runBashManaged(ctx, tc, command, timeout, explicitBG)
+	}
+	if explicitBG {
+		return Errorf("Error: background execution is not available to this agent under required resource enforcement"), nil
+	}
+	mgr, err := requiredSyncManager(tc.Exec)
+	if err != nil {
+		return Errorf("Error: command not run: " + err.Error()), nil
+	}
+	if tc.Exec != nil {
+		defer mgr.Cleanup() // per-call manager; the local one is process-wide
+	}
+	c := *tc
+	c.Tasks = mgr
+	c.RequireResources = true
+	return runBashManaged(ctx, &c, command, timeout, false)
 }
 
 // runBashManaged runs the command through the task manager, supporting explicit
@@ -132,7 +169,7 @@ func runBashBackend(ctx context.Context, tc *ToolContext, command string, timeou
 }
 
 func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeout time.Duration, explicitBG bool) (Result, error) {
-	fgOnly := tc.Tasks.fgOnly || (tc.Tasks.backend != nil && BackgroundTasksDisabled())
+	fgOnly := tc.Tasks.fgOnly || ((tc.Tasks.backend != nil || tc.Tasks.requireRes) && BackgroundTasksDisabled())
 	if explicitBG && fgOnly {
 		return Errorf("Error: background execution is disabled for this session"), nil
 	}

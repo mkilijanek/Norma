@@ -92,8 +92,11 @@ type QueryInput struct {
 	// Exec, when set, is the execution backend. Bash and Monitor run through it,
 	// never on the host, and built-in tools that would still act on the host
 	// (see tool.HostBound) are refused for this run. Nil keeps local execution.
-	Exec       tool.ExecBackend
-	CanUseTool permission.CanUseTool
+	Exec tool.ExecBackend
+	// RequireResources makes resource enforcement mandatory for this run (see
+	// tool.ToolContext.RequireResources).
+	RequireResources bool
+	CanUseTool       permission.CanUseTool
 
 	// Hooks is optional lifecycle instrumentation. Nil disables it.
 	Hooks HookRunner

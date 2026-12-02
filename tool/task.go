@@ -220,6 +220,10 @@ type Manager struct {
 
 	backend ExecBackend // nil = local
 	fgOnly  bool
+	// requireRes: memory enforcement is mandatory (ManagerOptions.RequireResourceControl);
+	// memLimit is the per-task limit handed to a backend then.
+	requireRes bool
+	memLimit   uint64
 
 	opts      ManagerOptions // how dir was chosen, to recreate it
 	sessionID string
@@ -269,6 +273,14 @@ type ManagerOptions struct {
 	// ForegroundOnly refuses background launches and auto-backgrounding: a manager
 	// that exists only to run foreground commands through Backend.
 	ForegroundOnly bool
+	// RequireResourceControl makes memory enforcement mandatory (see
+	// ResourceEnforcementEnv). Without a backend, NewManagerWithOptions fails when
+	// the kernel cgroup tier cannot work on this host, and Spawn refuses to start a
+	// command whose group cannot be set up or whose launch into it fails: there is
+	// no sampler-only fallback and no unguarded retry. With a Backend, the backend
+	// must implement ResourceEnforcer and report true; the limit is passed in
+	// ExecSpec.MemoryLimit. The default (false) keeps best-effort behaviour.
+	RequireResourceControl bool
 }
 
 // NewManager creates the per-session task directory and garbage-collects stale
@@ -286,6 +298,17 @@ func NewManagerWithOptions(sessionID string, opts ManagerOptions) (*Manager, err
 	if filepath.Base(sessionID) != sessionID || sessionID == "." || sessionID == ".." {
 		return nil, fmt.Errorf("invalid session id %q", sessionID)
 	}
+	require, err := ResourceControlRequired(opts.RequireResourceControl)
+	if err != nil {
+		return nil, err
+	}
+	var reqPol memPolicy
+	if require {
+		// Checked before anything is created, so a refusal leaves nothing behind.
+		if reqPol, err = checkRequiredResources(opts.Backend); err != nil {
+			return nil, err
+		}
+	}
 	base, dir, err := prepareTaskDirs(opts, sessionID)
 	if err != nil {
 		return nil, err
@@ -299,6 +322,8 @@ func NewManagerWithOptions(sessionID string, opts ManagerOptions) (*Manager, err
 		opts:       opts,
 		backend:    opts.Backend,
 		fgOnly:     opts.ForegroundOnly,
+		requireRes: require,
+		memLimit:   reqPol.PerTask,
 		sessionID:  sessionID,
 		rootCtx:    ctx,
 		rootCancel: cancel,
@@ -517,6 +542,9 @@ func (m *Manager) Spawn(spec SpawnSpec) (*Task, error) {
 	}
 	shell, flags := shellCmd()
 	tag := m.tagSeq + ":" + id
+	if m.requireRes {
+		return m.spawnRequired(id, kind, spec, f, outPath)
+	}
 	build := func(withCgroup bool) (*exec.Cmd, *cgroupTask) {
 		cmd := exec.CommandContext(m.rootCtx, shell, append(flags, spec.Command)...)
 		cmd.Dir = spec.WorkingDir
@@ -574,6 +602,8 @@ func (m *Manager) spawnRemote(id string, kind TaskKind, spec SpawnSpec, f *os.Fi
 		Dir:     spec.WorkingDir,
 		Env:     backendEnv(spec.Env),
 		Output:  f,
+
+		MemoryLimit: m.memLimit,
 	})
 	if err == nil && proc == nil {
 		err = errors.New("backend returned no process")
@@ -599,6 +629,57 @@ func (m *Manager) spawnRemote(id string, kind TaskKind, spec SpawnSpec, f *os.Fi
 	m.order = append(m.order, id)
 	m.mu.Unlock()
 	go m.watchRemote(t, f)
+	return t, nil
+}
+
+// spawnRequired starts a local command under mandatory kernel memory control:
+// every stage that best-effort mode tolerates failing (no cgroup tier, group
+// setup, launch into the group) refuses the command instead, with no sampler-only
+// fallback and no retry outside the group.
+func (m *Manager) spawnRequired(id string, kind TaskKind, spec SpawnSpec, f *os.File, outPath string) (*Task, error) {
+	fail := func(stage string, err error) (*Task, error) {
+		_ = f.Close()
+		_ = os.Remove(outPath)
+		return nil, fmt.Errorf("%w: %s: %v", ErrResourceControl, stage, err)
+	}
+	if m.cgroups == nil {
+		return fail("cgroup tier", errors.New("not available"))
+	}
+	shell, flags := shellCmd()
+	tag := m.tagSeq + ":" + id
+	cmd := exec.CommandContext(m.rootCtx, shell, append(flags, spec.Command)...)
+	cmd.Dir = spec.WorkingDir
+	cmd.Env = withEnv(append(append([]string(nil), spec.Env...), memTagEnv+"="+tag))
+	cmd.Stdout = f
+	cmd.Stderr = f
+	setDetached(cmd)
+	cg, err := m.cgroups.prepareErr(id, cmd, true)
+	if err != nil {
+		return fail("task group setup", err)
+	}
+	if err := cmd.Start(); err != nil {
+		cg.discard()
+		return fail("launch into task group", err)
+	}
+	cg.started()
+	t := &Task{
+		ID:          id,
+		Kind:        kind,
+		Command:     spec.Command,
+		Description: spec.Description,
+		Status:      TaskRunning,
+		StartTime:   time.Now(),
+		OutputPath:  outPath,
+		cmd:         cmd,
+		cg:          cg,
+		done:        make(chan struct{}),
+	}
+	m.mu.Lock()
+	m.tasks[id] = t
+	m.order = append(m.order, id)
+	m.mu.Unlock()
+	m.guard.add(t, cmd.Process.Pid, tag)
+	go m.watch(t, f)
 	return t, nil
 }
 

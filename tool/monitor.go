@@ -43,6 +43,9 @@ func runMonitor(_ context.Context, input json.RawMessage, tc *ToolContext) (Resu
 	if tc == nil || tc.Tasks == nil {
 		return Errorf("Error: background tasks are not enabled"), nil
 	}
+	if req, rerr := requiredFor(tc); (rerr != nil || req) && !tc.Tasks.requireRes {
+		return Errorf("Error: Monitor needs a manager that enforces resource limits: " + ErrResourceControl.Error()), nil
+	}
 	if tc.Exec != nil && tc.Tasks.backend == nil {
 		return Errorf("Error: " + backendRefusal("Monitor with a manager that has no backend")), nil
 	}

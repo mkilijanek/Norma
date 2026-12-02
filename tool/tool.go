@@ -45,6 +45,12 @@ type ToolContext struct {
 	// that carries this backend, and tools that would still act on the host are
 	// refused (see HostBound).
 	Exec ExecBackend
+	// RequireResources makes resource enforcement mandatory for this call (see
+	// ManagerOptions.RequireResourceControl): Bash only runs through a manager that
+	// itself requires it, never on a best-effort or unguarded path, and host
+	// subprocess tools outside any cgroup (the PTY shell, ripgrep) are refused or
+	// replaced by their in-process equivalent.
+	RequireResources bool
 	// Emit reports progress; may be nil. Safe to call from the tool goroutine.
 	Emit func(ProgressInfo)
 	// Tasks is the background-task manager for this session; may be nil (background

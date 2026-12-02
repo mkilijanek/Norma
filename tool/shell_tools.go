@@ -63,6 +63,13 @@ func sessManager(tc *ToolContext) (*Manager, *Result) {
 		r := Errorf("interactive shell requires the background task manager (not enabled)")
 		return nil, &r
 	}
+	req, rerr := requiredFor(tc)
+	if rerr != nil || req || tc.Tasks.requireRes {
+		// A PTY shell is a host process outside any cgroup, so it cannot meet a
+		// mandatory memory limit.
+		r := Errorf("Error: the interactive shell (PTY) is refused under required resource enforcement: it runs outside the task cgroups (" + ErrResourceControl.Error() + ")")
+		return nil, &r
+	}
 	if tc.Exec != nil || tc.Tasks.backend != nil {
 		r := Errorf("Error: " + backendRefusal("the interactive shell (PTY)"))
 		return nil, &r
