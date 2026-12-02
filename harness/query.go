@@ -87,7 +87,9 @@ type QueryInput struct {
 	Disallowed         []string
 	// ConfineReads asks for approval on Read/Grep/Glob outside WorkingDir.
 	ConfineReads bool
-	CanUseTool   permission.CanUseTool
+	// ProtectedPaths never auto-approve edits under acceptEdits (see permission.Context).
+	ProtectedPaths []string
+	CanUseTool     permission.CanUseTool
 
 	// Hooks is optional lifecycle instrumentation. Nil disables it.
 	Hooks HookRunner

@@ -64,7 +64,10 @@ type Options struct {
 	DisallowedTools []string
 	// ConfineReads makes Read/Grep/Glob outside the working directory require
 	// approval (credential stores always do). Off by default.
-	ConfineReads   bool
+	ConfineReads bool
+	// ProtectedPaths (absolute or relative to WorkingDir) always need approval for
+	// Write/Edit/NotebookEdit, even under acceptEdits. Default none.
+	ProtectedPaths []string
 	PermissionMode permission.Mode
 
 	// Hooks is optional lifecycle instrumentation (Phase 3).
@@ -614,6 +617,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		Allowed:                 s.opts.AllowedTools,
 		Disallowed:              s.opts.DisallowedTools,
 		ConfineReads:            s.opts.ConfineReads,
+		ProtectedPaths:          s.opts.ProtectedPaths,
 		CanUseTool:              s.opts.CanUseTool,
 		Hooks:                   s.opts.Hooks,
 		Compactor:               s.compactor,

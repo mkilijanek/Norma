@@ -15,7 +15,7 @@ import (
 // touch a ".git" component, whose hooks and config run code. Anything it cannot
 // verify (no path, unresolvable cwd) is not auto-allowed and goes to the normal
 // approval flow.
-func editPathAllowed(input json.RawMessage, workingDir string) bool {
+func editPathAllowed(input json.RawMessage, workingDir string, protected []string) bool {
 	var in struct {
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
@@ -57,7 +57,33 @@ func editPathAllowed(input json.RawMessage, workingDir string) bool {
 			return false
 		}
 	}
-	return true
+	return !underProtected(real, wd, protected)
+}
+
+// underProtected reports whether the resolved target is one of the host's
+// protected paths or lies beneath one. Entries are absolute or relative to the
+// working directory and are resolved through symlinks the same way as the
+// target, so a link cannot be used to reach a protected location (or hide one).
+// An entry that cannot be resolved is treated as protecting nothing it can
+// name, so a typo cannot silently widen access beyond the default.
+func underProtected(real, wd string, protected []string) bool {
+	for _, entry := range protected {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		if !filepath.IsAbs(entry) {
+			entry = filepath.Join(wd, entry)
+		}
+		resolved, ok := resolveThroughExisting(filepath.Clean(entry))
+		if !ok {
+			continue
+		}
+		rel, err := filepath.Rel(resolved, real)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveThroughExisting resolves symlinks in the longest existing prefix of p

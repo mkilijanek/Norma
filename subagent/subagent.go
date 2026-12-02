@@ -39,6 +39,8 @@ type Config struct {
 	Disallowed []string
 	// ConfineReads is the parent's read confinement, applied to every subagent.
 	ConfineReads bool
+	// ProtectedPaths is the parent's protected-path list, applied to every subagent.
+	ProtectedPaths []string
 	// ParentMode reports the parent's current permission mode. A subagent whose
 	// definition sets no mode inherits it, and a parent in plan mode confines
 	// every subagent to plan mode. Nil means the default mode.
@@ -152,6 +154,7 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 		Allowed:                 cfg.Allowed,
 		Disallowed:              cfg.Disallowed,
 		ConfineReads:            cfg.ConfineReads,
+		ProtectedPaths:          cfg.ProtectedPaths,
 		CanUseTool:              cfg.CanUseTool,
 		Hooks:                   cfg.Hooks,
 	}
