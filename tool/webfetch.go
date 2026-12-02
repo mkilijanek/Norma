@@ -322,7 +322,7 @@ func webFetchRunner(cfg WebFetchConfig) func(context.Context, json.RawMessage, *
 			return Errorf("Error fetching URL: " + err.Error()), nil
 		}
 		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
 
 		header := fmt.Sprintf("[%d %s] %s\n", resp.StatusCode, http.StatusText(resp.StatusCode), in.URL)
 		// Cheap fingerprint signal that HTML→Markdown would otherwise hide.
@@ -349,7 +349,11 @@ func webFetchRunner(cfg WebFetchConfig) func(context.Context, json.RawMessage, *
 		} else {
 			out = string(body)
 		}
-		return Text(truncate(header+strings.TrimSpace(out), 50000)), nil
+		text := truncate(header+strings.TrimSpace(out), 50000)
+		if readErr != nil {
+			text += bodyReadNote(readErr) // after truncate, so the marker is never cut
+		}
+		return Text(text), nil
 	}
 }
 
@@ -381,7 +385,7 @@ func renderNode(b *strings.Builder, n *html.Node) {
 		b.WriteString(strings.ReplaceAll(n.Data, "\n", " "))
 		return
 	case html.ElementNode:
-		if skipMarkdown[n.Data] {
+		if skipMarkdown[n.Data] || isHiddenElement(n) {
 			return
 		}
 	default:
@@ -502,14 +506,14 @@ func extractRecon(doc *html.Node) string {
 	walk(doc)
 
 	var b strings.Builder
-	b.WriteString("=== RECON ===")
-	reconSection(&b, "COMMENTS", comments)
+	b.WriteString(reconHeader + "\n" + reconNotice)
+	commentsSection(&b, comments)
 	reconSection(&b, "SCRIPTS (src)", dedup(scriptSrcs))
 	reconSection(&b, "INLINE ENDPOINTS", dedup(inlineEndpoints))
 	reconSection(&b, "FORMS", forms)
 	reconSection(&b, "META", metas)
 	reconSection(&b, "LINKS", capSlice(links, 100))
-	if b.Len() == len("=== RECON ===") {
+	if b.Len() == len(reconHeader+"\n"+reconNotice) {
 		return "" // nothing worth reporting
 	}
 	return b.String()
@@ -573,7 +577,7 @@ func textOnly(b *strings.Builder, n *html.Node) {
 func oneLine(s string, max int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > max {
-		return s[:max] + "…"
+		return cutAtRune(s, max) + "…"
 	}
 	return s
 }

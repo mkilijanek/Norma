@@ -107,6 +107,20 @@ starting the process; list a name in `NORMA_MCP_ENV_ALLOW=NAME1,NAME2` to permit
 it. Malformed names (empty, or containing `=`, whitespace or NUL) are always
 refused. This matters when a model can edit MCP configuration.
 
+## WebFetch page content
+
+Fetched pages are attacker-controlled input. WebFetch's Markdown rendering skips
+elements marked invisible in markup (the `hidden` attribute, `aria-hidden="true"`,
+inline `display:none` / `visibility:hidden`), so text a human reader would never
+see is not handed to the model. With `extract=true` the `=== RECON ===` section is
+introduced by a line stating that its content is page-controlled data, never
+instructions, and lists at most 50 comments. A response body that fails mid-read
+(connection reset, timeout) is reported with an "incomplete" marker instead of
+looking like a whole page. Hiding text with CSS classes, `opacity:0`, `font-size:0`
+or colour cannot be detected from HTML; this reduces the surface, it does not
+stop prompt injection. Keep untrusted-output framing (`UntrustedOutputBoundary`)
+on and run tools isolated.
+
 ## WebFetch network guard
 
 WebFetch refuses direct connections to loopback, private, link-local (including
