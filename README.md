@@ -244,6 +244,16 @@ These tools read and write through bounded, atomic operations. They are **not a 
 
 **Secure-profile design (not implemented here).** Stricter local path resolution cannot make host file access safe against a hostile workspace: the check and the use are separate steps. A secure profile should instead scope filesystem operations to a root the backend controls: open files relative to a directory descriptor (or a guest-side handle) with no ambient host path, perform the same bounded read, size cap, identity check and temp-and-rename inside that scope, and report failures to the model. That is the filesystem part of the execution backend (#59, after this); until it lands, file tools are refused while an `ExecBackend` is selected. The bounded-mutation tests are written against the tools' behaviour so they can be reused for a backend implementation.
 
+## MCP stdio lifecycle
+
+`mcp.NewStdioClient` spawns the server in its own process group and owns the child, its stdin and that group. These semantics also define what a future non-local transport must provide.
+
+- **Pending calls are always cleaned up.** A call registers a pending entry and removes it on every outcome: response, RPC error, context cancellation, write failure, timeout, or close. Calls in flight when the connection ends return `mcp: connection closed: <cause>`; later calls fail immediately without writing.
+- **Writes are bounded and cancellable.** Writes are serialized, but not under the lock the reader needs, so a server that stops reading its input cannot stop responses to other calls from being delivered. Waiting for another write is cancellable and sends nothing. A write that is cancelled, fails, or exceeds 30 seconds may have left half a frame on the wire, so the connection is ended, the server's group is killed (which unblocks the write) and the caller gets its context error or a "write timed out" error.
+- **`ctx` bounds the handshake and each call**, not the server's lifetime; the server runs until `Close`.
+- **`Close` is idempotent and safe to call concurrently** with calls and with itself. It ends the connection (pending calls return at once), closes the server's stdin, gives it about 1.5 seconds to exit, then kills the whole process group, also after a clean exit so a server's background children do not outlive it, and reaps the server (bounded to 5 seconds).
+- **Limit:** a descendant that deliberately left the process group (`setsid`) is not reached; containing that needs a container or cgroup, which is what an execution backend is for. On Windows the tree kill is best effort (`taskkill /T`). There is no `notifications/cancelled` message to the server on a cancelled call.
+
 ## Execution backend (preview)
 
 `agentcore.Options.ExecBackend` (also `harness.QueryInput.Exec`, `subagent.Config.Exec`, `coordinator.Config.Exec`) lets a host run Bash and Monitor somewhere other than the host process tree. Nil, the default, is local execution and behaves exactly as before. The SDK has no dependency on any VM or container runtime and makes **no isolation or performance claim** about a backend; that is for the backend's implementer and its integration tests.

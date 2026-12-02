@@ -8,9 +8,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/mkilijanek/Norma/llm"
 	"github.com/mkilijanek/Norma/permission"
@@ -77,21 +79,79 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return fmt.Sprintf("mcp rpc error %d: %s", e.Code, e.Message) }
 
+// writeTimeout bounds one frame write. A server that stops reading its stdin
+// fills the pipe and would otherwise block the write (and the caller) forever.
+// A variable so tests can shorten it.
+var writeTimeout = 30 * time.Second
+
+// errClosed is the base error for a connection that has ended.
+var errClosed = errors.New("mcp: connection closed")
+
 // conn is a JSON-RPC 2.0 connection over a newline-delimited byte stream. It is
 // transport-agnostic (stdio, pipe, socket) for testability.
+//
+// Lifecycle, which the stdio transport and any other (for example remote)
+// transport must honour:
+//   - A call registers a pending entry and always removes it again, whatever the
+//     outcome: response, error, context cancellation, write failure or close.
+//   - Writes are serialized by a semaphore that is NOT the state mutex, so a
+//     blocked write never stops the read loop from delivering responses. Waiting
+//     for the semaphore is cancellable.
+//   - A write that fails, times out or is cancelled part-way may have left half a
+//     frame on the wire, so the connection is then unusable: it is failed (all
+//     pending calls return an error, later calls fail fast) and the transport's
+//     abort function is invoked to unblock the stuck write (for stdio: close the
+//     pipe and kill the server's process group).
+//   - Failing is idempotent and safe to call concurrently.
 type conn struct {
 	w       io.Writer
-	mu      sync.Mutex
+	abort   func() // unblocks a stuck write by tearing the transport down; may be nil
+	wsem    chan struct{}
+	mu      sync.Mutex // guards nextID, pending, err
 	nextID  int
 	pending map[int]chan rpcResponse
+	err     error
 	closeCh chan struct{}
 	once    sync.Once
 }
 
-func newConn(r io.Reader, w io.Writer) *conn {
-	c := &conn{w: w, pending: map[int]chan rpcResponse{}, closeCh: make(chan struct{})}
+func newConn(r io.Reader, w io.Writer, abort func()) *conn {
+	c := &conn{
+		w: w, abort: abort,
+		wsem:    make(chan struct{}, 1),
+		pending: map[int]chan rpcResponse{},
+		closeCh: make(chan struct{}),
+	}
 	go c.readLoop(r)
 	return c
+}
+
+// fail ends the connection with cause. Pending calls observe closeCh; the
+// transport is aborted exactly once.
+func (c *conn) fail(cause error) { c.end(cause, true) }
+
+// end ends the connection. abort=false is for an orderly Close, where the
+// transport is shut down gracefully by its owner instead of being torn down.
+func (c *conn) end(cause error, abort bool) {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.err = cause
+		c.mu.Unlock()
+		close(c.closeCh)
+		if abort && c.abort != nil {
+			c.abort()
+		}
+	})
+}
+
+// closedErr is the error returned to callers once the connection has ended.
+func (c *conn) closedErr() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil || errors.Is(c.err, errClosed) {
+		return errClosed
+	}
+	return fmt.Errorf("%w: %v", errClosed, c.err)
 }
 
 func (c *conn) readLoop(r io.Reader) {
@@ -114,59 +174,119 @@ func (c *conn) readLoop(r io.Reader) {
 		delete(c.pending, resp.ID)
 		c.mu.Unlock()
 		if ch != nil {
-			ch <- resp
+			ch <- resp // buffered: never blocks
 		}
 	}
-	c.once.Do(func() { close(c.closeCh) })
+	cause := sc.Err()
+	if cause == nil {
+		cause = io.EOF
+	}
+	c.fail(cause)
 }
 
-func (c *conn) notify(method string, params any) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.writeLocked(rpcRequest{JSONRPC: "2.0", Method: method, Params: params})
+func (c *conn) notify(ctx context.Context, method string, params any) error {
+	return c.send(ctx, rpcRequest{JSONRPC: "2.0", Method: method, Params: params})
 }
 
 func (c *conn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	select {
+	case <-c.closeCh:
+		return nil, c.closedErr()
+	default:
+	}
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID
 	ch := make(chan rpcResponse, 1)
 	c.pending[id] = ch
-	err := c.writeLocked(rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params})
 	c.mu.Unlock()
-	if err != nil {
+	// Whatever happens next, the entry must not outlive this call.
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+	}()
+
+	if err := c.send(ctx, rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params}); err != nil {
 		return nil, err
 	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-c.closeCh:
-		return nil, fmt.Errorf("mcp: connection closed")
-	case resp := <-ch:
-		if resp.Error != nil {
-			return nil, resp.Error
+		// A response that raced with the close is still honoured.
+		select {
+		case resp := <-ch:
+			return result(resp)
+		default:
 		}
-		return resp.Result, nil
+		return nil, c.closedErr()
+	case resp := <-ch:
+		return result(resp)
 	}
 }
 
-func (c *conn) writeLocked(v any) error {
+func result(resp rpcResponse) (json.RawMessage, error) {
+	if resp.Error != nil {
+		return nil, resp.Error
+	}
+	return resp.Result, nil
+}
+
+// send writes one frame, bounded by ctx and writeTimeout.
+func (c *conn) send(ctx context.Context, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	_, err = c.w.Write(data)
-	return err
+
+	// Wait for our turn to write. Giving up here writes nothing, so the stream is
+	// intact and the connection stays usable.
+	select {
+	case c.wsem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.closeCh:
+		return c.closedErr()
+	}
+	// From here the write runs in its own goroutine, which releases the semaphore
+	// only when the Write really returns, so two frames can never interleave.
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.w.Write(data)
+		<-c.wsem
+		done <- err
+	}()
+	timer := time.NewTimer(writeTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			c.fail(fmt.Errorf("write: %w", err))
+			return fmt.Errorf("mcp: write failed: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		c.fail(fmt.Errorf("write interrupted: %w", ctx.Err()))
+		return ctx.Err()
+	case <-timer.C:
+		c.fail(fmt.Errorf("write timed out after %s", writeTimeout))
+		return fmt.Errorf("mcp: write timed out after %s; the server is not reading its input", writeTimeout)
+	case <-c.closeCh:
+		return c.closedErr()
+	}
 }
 
 // --- client ---
 
 // Client is a connection to one MCP server.
 type Client struct {
-	server string
-	conn   *conn
-	closer io.Closer
+	server    string
+	conn      *conn
+	closer    io.Closer
+	closeOnce sync.Once
+	closeErr  error
 }
 
 type remoteTool struct {
@@ -185,7 +305,7 @@ func (c *Client) initialize(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return c.conn.notify("notifications/initialized", map[string]any{})
+	return c.conn.notify(ctx, "notifications/initialized", map[string]any{})
 }
 
 // Tools lists the server's tools and adapts them to CoreTools.
@@ -248,10 +368,16 @@ func (c *Client) wrap(rt remoteTool) tool.CoreTool {
 	})
 }
 
-// Close shuts down the client's transport.
+// Close ends the connection and shuts down the transport. Calls still in flight
+// return an error at once. It is safe to call more than once and from several
+// goroutines; the transport is closed exactly once.
 func (c *Client) Close() error {
-	if c.closer != nil {
-		return c.closer.Close()
+	if c.conn != nil {
+		c.conn.end(errClosed, false) // the closer below does the (graceful) teardown
 	}
-	return nil
+	if c.closer == nil {
+		return nil
+	}
+	c.closeOnce.Do(func() { c.closeErr = c.closer.Close() })
+	return c.closeErr
 }
