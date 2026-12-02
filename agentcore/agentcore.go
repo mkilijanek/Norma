@@ -86,8 +86,9 @@ type Options struct {
 	// always goes through a manager that requires it (also with background tasks
 	// disabled and inside subagents; pass the same flag in subagent.Config and
 	// coordinator.Config), and the local PTY shell is refused (a backend PTY needs a declared ResourceEnforcer). Grep uses the in-process
-	// search. MCP stdio servers start from host code outside any cgroup and are NOT
-	// covered. See the README, "Resource enforcement".
+	// search. A local MCP stdio server starts from host code outside any cgroup: required
+	// mode refuses it in mcp.NewStdioClientWith, which also starts it through the
+	// backend (tool.StdioBackend). See the README, "Resource enforcement".
 	RequireResourceControl bool
 	PermissionMode         permission.Mode
 
