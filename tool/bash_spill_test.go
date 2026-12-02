@@ -67,8 +67,11 @@ func TestBashSpillHoldsFullOutput(t *testing.T) {
 	if !strings.Contains(text, fmt.Sprintf("full %d bytes", len(data))) {
 		t.Errorf("marker byte count wrong: %q", text[len(text)-200:])
 	}
-	if !strings.Contains(text, "FIRST-LINE-MARKER") {
-		t.Error("preview must keep the head")
+	if !strings.Contains(text, "LAST-LINE-MARKER") || strings.Contains(text, "FIRST-LINE-MARKER") {
+		t.Error("preview is the tail: it must show the last line and not the first")
+	}
+	if !strings.Contains(text, "bytes of earlier output omitted") {
+		t.Error("preview must say earlier output was omitted")
 	}
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Errorf("spill mode %v, want 0600", fi.Mode().Perm())
@@ -151,8 +154,8 @@ func TestBashSpillFailureIsReported(t *testing.T) {
 	if strings.Contains(text, "saved to") || !strings.Contains(text, "saving the full output failed") {
 		t.Fatalf("failed spill must not claim success: %q", text[len(text)-250:])
 	}
-	if !strings.Contains(text, "FIRST-LINE-MARKER") {
-		t.Error("head should still be shown")
+	if !strings.Contains(text, "LAST-LINE-MARKER") {
+		t.Error("the tail should still be shown")
 	}
 }
 
@@ -175,8 +178,8 @@ func TestBashSpillQuota(t *testing.T) {
 // With no output directory the loss is stated, not hidden behind a pointer.
 func TestBashNoOutputDirSaysSoOnLoss(t *testing.T) {
 	text := runSync(t, &ToolContext{WorkingDir: t.TempDir()}, bigCmd(40000), time.Minute).Flatten()
-	if !strings.Contains(text, "FIRST-LINE-MARKER") || !strings.Contains(text, "LAST-LINE-MARKER") || !strings.Contains(text, "was not saved") {
-		t.Fatalf("head, tail and an omission note expected: %q", text)
+	if !strings.Contains(text, "LAST-LINE-MARKER") || !strings.Contains(text, "was not saved") || strings.Contains(text, "FIRST-LINE-MARKER") {
+		t.Fatalf("the tail and an omission note expected: %q", text)
 	}
 	if strings.Contains(text, "read the output file") {
 		t.Error("must not point at a file that is deleted")

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -23,7 +22,7 @@ var maxSpillBytes int64 = maxTaskOutputBytes
 //
 // Three things are kept apart:
 //   - the complete bytes the command wrote (the task file, until Forget),
-//   - the bounded preview the model sees (the head, up to the output limit), and
+//   - the bounded preview the model sees (the last output-limit bytes), and
 //   - the durable copy in tc.OutputDir, advertised as complete only after it was
 //     written, synced, size-checked and published under its final name.
 //
@@ -55,30 +54,29 @@ func captureTaskOutput(m *Manager, tc *ToolContext, id string) string {
 	if len(head) <= max {
 		return string(head)
 	}
-	preview := cutHead(string(head), max)
+	// The preview is the tail, as it always was for Bash: what a command printed
+	// last (the error, the summary) is what the model needs first. The head is in
+	// the saved copy.
+	tail, terr := readTailString(f, size, max)
+	if terr != nil {
+		return fmt.Sprintf("[output unavailable: reading %s failed: %v]", filepath.Base(t.OutputPath), terr)
+	}
+	omitted := size - int64(len(tail))
 
 	if tc == nil || tc.OutputDir == "" {
 		// No place to keep the rest. Say what was lost instead of pointing at a
 		// file that Forget is about to delete.
-		half := (max - 256) / 2 // leave room for the notice so the result stays within max
-		if half < 1 {
-			half = max / 2
-		}
-		tail, _ := tailFile(t.OutputPath, half)
-		if i := strings.IndexByte(tail, '\n'); strings.HasPrefix(tail, "[") && i >= 0 {
-			tail = tail[i+1:] // drop tailFile's notice; ours follows
-		}
-		return cutHead(string(head), half) + fmt.Sprintf(
-			"\n\n[%d bytes of output omitted: no output directory is configured, so the middle was not saved]\n\n", size-int64(half)-int64(len(tail))) + tail
+		return fmt.Sprintf("[%d bytes of earlier output omitted: no output directory is configured, so it was not saved]\n", omitted) + tail
 	}
+	preview := fmt.Sprintf("[%d bytes of earlier output omitted; see the saved copy named at the end]\n", omitted) + tail
 
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return preview + fmt.Sprintf("\n\n[Output too large: %d bytes; saving it failed (%v); only this head is available]", size, err)
+		return preview + fmt.Sprintf("\n\n[Output too large: %d bytes; saving it failed (%v); only this tail is available]", size, err)
 	}
 	path, n, lines, sum, err := spillFromReader(tc.OutputDir, f, size)
 	switch {
 	case err != nil:
-		return preview + fmt.Sprintf("\n\n[Output too large: %d bytes; saving the full output failed (%v); only this head is available]", size, err)
+		return preview + fmt.Sprintf("\n\n[Output too large: %d bytes; saving the full output failed (%v); only this tail is available]", size, err)
 	case n < size:
 		return preview + fmt.Sprintf(
 			"\n\n... <persisted-output>[Output too large: %d bytes; only the first %d bytes (the spill limit) were saved to  %s  sha256 %s; the rest was not preserved </persisted-output>",
@@ -153,4 +151,21 @@ func spillFromReader(dir string, src io.Reader, want int64) (path string, n, lin
 		return "", 0, 0, "", err
 	}
 	return final, written, cw.lines + 1, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// readTailString returns the last n bytes of f (of the given size), starting on
+// a rune boundary.
+func readTailString(f *os.File, size int64, n int) (string, error) {
+	off := size - int64(n)
+	if off < 0 {
+		off = 0
+	}
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return "", err
+	}
+	b, err := io.ReadAll(io.LimitReader(f, int64(n)+1))
+	if err != nil {
+		return "", err
+	}
+	return string(b)[runeSafeStart(b):], nil
 }
