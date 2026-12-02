@@ -131,9 +131,8 @@ func TestRunBashSyncIsGuarded(t *testing.T) {
 		t.Skip("spawns a process")
 	}
 	t.Setenv(memCapEnv, "150M")
-	old := syncShared
-	syncShared = &syncBox{} // rebuild the shared manager under the test's cap
-	defer func() { syncShared = old }()
+	restore := resetSyncManager() // rebuild the shared manager under the test's cap
+	defer restore()
 	if m := syncManager(); m == nil || m.guard == nil {
 		t.Skip("guard unavailable")
 	}
