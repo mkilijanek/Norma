@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/norma/agentcore"
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/noa"
-	"github.com/Autumn-27/norma/tool"
+	"github.com/mkilijanek/Norma/agentcore"
+	"github.com/mkilijanek/Norma/llm"
+	"github.com/mkilijanek/Norma/noa"
+	"github.com/mkilijanek/Norma/tool"
 )
 
 // pressureSession builds a session whose view is large enough to sit in the

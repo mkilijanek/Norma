@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Autumn-27/norma/llm"
+	"github.com/mkilijanek/Norma/llm"
 )
 
 type breakpointProvider struct{ seen [][]int }

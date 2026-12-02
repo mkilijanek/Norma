@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/noa"
-	"github.com/Autumn-27/norma/tool"
+	"github.com/mkilijanek/Norma/llm"
+	"github.com/mkilijanek/Norma/noa"
+	"github.com/mkilijanek/Norma/tool"
 )
 
 func edgeSession(t *testing.T) *Session {

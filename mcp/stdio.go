@@ -5,7 +5,7 @@ import (
 	"io"
 	"os/exec"
 
-	"github.com/Autumn-27/norma/internal/envscrub"
+	"github.com/mkilijanek/Norma/internal/envscrub"
 )
 
 // stdioCloser shuts down a spawned MCP server process and its pipes.

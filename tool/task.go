@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/norma/internal/envscrub"
+	"github.com/mkilijanek/Norma/internal/envscrub"
 )
 
 // Background task execution.

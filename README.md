@@ -6,9 +6,9 @@ You point it at any model (via the **Anthropic** *or* **OpenAI** wire format), d
 
 **What you get out of the box:** dual-format streaming, a fail-closed tool system with the standard file/shell toolset, a four-stage permission pipeline, automatic context-window management, lifecycle hooks, subagents, MCP, plan mode, long-term memory, a skill system, background tasks, and multi-agent coordination — all behind one stateful `Session`.
 
-Module path: `github.com/Autumn-27/norma` · Go 1.26.11 or newer (the version in `go.mod`; the code uses `iter`).
+Module path: `github.com/mkilijanek/Norma` · Go 1.26.11 or newer (the version in `go.mod`; the code uses `iter`).
 
-> The module path is kept as the upstream's on purpose, so changes stay easy to merge from upstream. This repository is hosted at `github.com/mkilijanek/Norma`, so `go get github.com/mkilijanek/Norma` fails with a module-path mismatch. To build against this repository from another module, require `github.com/Autumn-27/norma` and add `replace github.com/Autumn-27/norma => github.com/mkilijanek/Norma <version>`.
+> **Module path.** From v0.9.0 this fork's module path is its own, `github.com/mkilijanek/Norma`, so `go get github.com/mkilijanek/Norma@v0.9.0` works. Earlier releases declared the upstream path `github.com/Autumn-27/norma` and were consumed through `replace github.com/Autumn-27/norma => github.com/mkilijanek/Norma <version>`. To migrate: change the import paths in your code and the `require` line to `github.com/mkilijanek/Norma`, and drop the `replace`. Upstream changes now merge with a path rewrite (`sed 's#github.com/Autumn-27/norma#github.com/mkilijanek/Norma#g'`) instead of verbatim.
 
 ## Packages
 
