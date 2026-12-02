@@ -29,8 +29,13 @@ func (s *stdioCloser) Close() error {
 // and returns a connected Client (FR-10.1). Call Close to terminate it.
 //
 // env holds extra environment variables (e.g. API tokens an MCP server needs)
-// applied on top of the parent process environment; pass nil for none.
+// applied on top of the parent process environment; pass nil for none. Names
+// that can redirect code loading (PATH, LD_*, NODE_OPTIONS, ...) are refused
+// unless listed in NORMA_MCP_ENV_ALLOW.
 func NewStdioClient(ctx context.Context, server, command string, env map[string]string, args ...string) (*Client, error) {
+	if err := validateEnv(server, env); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(command, args...)
 	if len(env) > 0 || envscrub.Enabled() {
 		cmd.Env = envscrub.Environ()
