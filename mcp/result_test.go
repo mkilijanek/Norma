@@ -106,7 +106,7 @@ func TestResultShapeErrors(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want string }{
 		"not an object":       {`"x"`, "bad MCP response"},
 		"content not array":   {`{"content":"text"}`, "content must be an array"},
-		"future result type":  {`{"resultType":"input_required","inputRequests":{}}`, `resultType "input_required"`},
+		"future result type":  {`{"resultType":"input_required","inputRequests":{}}`, `further input`},
 		"unknown result type": {`{"resultType":"stream","content":[]}`, `resultType "stream"`},
 	} {
 		r := decode(t, tc.in, nil)

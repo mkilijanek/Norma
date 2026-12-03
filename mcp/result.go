@@ -108,6 +108,11 @@ func decodeToolResult(raw json.RawMessage, outputSchema map[string]any, tc *tool
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return tool.Errorf("Error: bad MCP response: " + err.Error())
 	}
+	if res.ResultType == "input_required" {
+		// A multi-round-trip result: the server wants input this client cannot
+		// supply (it advertises no input capability), so the call is not retried.
+		return tool.Errorf("Error: the MCP server asked for further input (resultType \"input_required\"), which this client cannot provide")
+	}
 	if res.ResultType != "" && res.ResultType != "complete" {
 		return tool.Errorf(fmt.Sprintf("Error: the MCP server answered with resultType %q, which this client does not support", truncate(res.ResultType, 60)))
 	}
