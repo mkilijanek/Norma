@@ -482,26 +482,97 @@ func (c *Client) initialize(ctx context.Context) error {
 	return c.conn.notify(ctx, "notifications/initialized", map[string]any{})
 }
 
-// Tools lists the server's tools and adapts them to CoreTools.
+// Discovery limits. A server that pages forever, or answers with an unbounded
+// catalog, ends discovery as incomplete instead of exhausting the host. Variables
+// so tests can lower them.
+var (
+	maxToolPages   = 100
+	maxToolEntries = 10000
+)
+
+// ErrIncompleteDiscovery marks a Tools result that is only part of the server's
+// catalog. Tools then returns the tools of the pages read so far together with
+// this error (wrapping the cause: a page error, ErrRepeatedCursor, a limit, or
+// the cancelled context), so a host cannot mistake the list for the full one.
+var ErrIncompleteDiscovery = errors.New("mcp: tool discovery incomplete")
+
+// ErrRepeatedCursor is the cause when a server returns a cursor it already
+// returned, which would loop forever.
+var ErrRepeatedCursor = errors.New("mcp: tools/list repeated a cursor")
+
+// ErrDiscoveryLimit is the cause when discovery hits maxToolPages or maxToolEntries.
+var ErrDiscoveryLimit = errors.New("mcp: tools/list exceeds the discovery limits")
+
+// Tools lists the server's tools and adapts them to CoreTools, following the
+// opaque nextCursor of each page in order. A single-page server behaves as
+// before. If a later page fails, the cursor repeats, a limit is hit or ctx ends,
+// the tools read so far are returned together with an error wrapping
+// ErrIncompleteDiscovery; a failure of the first page returns no tools.
 func (c *Client) Tools(ctx context.Context) ([]tool.CoreTool, error) {
 	if !c.hasTools {
 		return nil, nil // the server did not declare tools; asking would be a protocol error
 	}
-	raw, err := c.conn.call(ctx, "tools/list", map[string]any{})
-	if err != nil {
-		return nil, err
+	var out []tool.CoreTool
+	seen := map[string]bool{}
+	cursor := ""
+	pagesRead := 0
+	for page := 1; ; page++ {
+		incomplete := func(cause error) ([]tool.CoreTool, error) {
+			if pagesRead == 0 {
+				return nil, cause
+			}
+			return out, fmt.Errorf("%w after %d tools on %d page(s): %w", ErrIncompleteDiscovery, len(out), pagesRead, cause)
+		}
+		if err := ctx.Err(); err != nil {
+			return incomplete(err)
+		}
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		raw, err := c.conn.call(ctx, "tools/list", params)
+		if err != nil {
+			return incomplete(err)
+		}
+		var res struct {
+			Tools      []remoteTool    `json:"tools"`
+			NextCursor json.RawMessage `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(raw, &res); err != nil {
+			return incomplete(fmt.Errorf("%w: tools/list result: %v", ErrMalformedResponse, err))
+		}
+		next := ""
+		if n := string(res.NextCursor); n != "" && n != "null" {
+			if err := json.Unmarshal(res.NextCursor, &next); err != nil {
+				return incomplete(fmt.Errorf("%w: nextCursor must be a string", ErrMalformedResponse))
+			}
+		}
+		if len(out)+len(res.Tools) > maxToolEntries {
+			return incomplete(fmt.Errorf("%w: more than %d tools", ErrDiscoveryLimit, maxToolEntries))
+		}
+		for _, rt := range res.Tools {
+			out = append(out, c.wrap(rt))
+		}
+		pagesRead++
+		if next == "" {
+			return out, nil
+		}
+		if seen[next] || next == cursor {
+			return incomplete(fmt.Errorf("%w: %q", ErrRepeatedCursor, truncate(next, 40)))
+		}
+		if page >= maxToolPages {
+			return incomplete(fmt.Errorf("%w: more than %d pages", ErrDiscoveryLimit, maxToolPages))
+		}
+		seen[next] = true
+		cursor = next
 	}
-	var res struct {
-		Tools []remoteTool `json:"tools"`
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return nil, err
-	}
-	out := make([]tool.CoreTool, 0, len(res.Tools))
-	for _, rt := range res.Tools {
-		out = append(out, c.wrap(rt))
-	}
-	return out, nil
+	return s[:n] + "..."
 }
 
 func (c *Client) wrap(rt remoteTool) tool.CoreTool {
