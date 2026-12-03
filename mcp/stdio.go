@@ -75,6 +75,10 @@ type StdioOptions struct {
 	// cgroup, so it is refused; a backend must implement tool.ResourceEnforcer and
 	// report true, and receives the limit in StdioSpec.MemoryLimit.
 	RequireResourceControl bool
+	// Era selects the protocol era: EraLegacy (the default, the initialize
+	// handshake), EraModern (2026-07-28, no fallback) or EraAuto (probe with
+	// server/discover, fall back to initialize). Both launch paths use it.
+	Era string
 }
 
 // NewStdioClientWith is NewStdioClient with a choice of where the server runs.
@@ -87,6 +91,11 @@ func NewStdioClientWith(ctx context.Context, opts StdioOptions, server, command 
 	if err := validateEnv(server, env); err != nil {
 		return nil, err
 	}
+	switch opts.Era {
+	case "", EraLegacy, EraModern, EraAuto:
+	default: // refused before anything is started
+		return nil, fmt.Errorf("mcp server %q: unknown protocol era %q (want %q, %q or %q)", server, opts.Era, EraLegacy, EraModern, EraAuto)
+	}
 	required, err := tool.ResourceControlRequired(opts.RequireResourceControl)
 	if err != nil {
 		return nil, err
@@ -95,7 +104,7 @@ func NewStdioClientWith(ctx context.Context, opts StdioOptions, server, command 
 		if required {
 			return nil, fmt.Errorf("mcp server %q: %w: a local MCP stdio server runs outside any cgroup; start it through an execution backend that enforces limits", server, tool.ErrResourceControl)
 		}
-		return startLocalStdio(ctx, server, command, env, args...)
+		return startLocalStdio(ctx, opts.Era, server, command, env, args...)
 	}
 	sb, ok := opts.Backend.(tool.StdioBackend)
 	if !ok {
@@ -154,7 +163,7 @@ func NewStdioClientWith(ctx context.Context, opts StdioOptions, server, command 
 		conn:   newConn(proc.Stdout(), proc.Stdin(), func() { _ = proc.Stdin().Close(); _ = proc.Kill() }),
 		closer: closer,
 	}
-	if err := c.initialize(ctx); err != nil {
+	if err := c.handshake(ctx, opts.Era); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -208,7 +217,7 @@ func NewStdioClient(ctx context.Context, server, command string, env map[string]
 	return NewStdioClientWith(ctx, StdioOptions{}, server, command, env, args...)
 }
 
-func startLocalStdio(ctx context.Context, server, command string, env map[string]string, args ...string) (*Client, error) {
+func startLocalStdio(ctx context.Context, era, server, command string, env map[string]string, args ...string) (*Client, error) {
 	cmd := exec.Command(command, args...)
 	if len(env) > 0 || envscrub.Enabled() {
 		cmd.Env = envscrub.Environ()
@@ -237,22 +246,26 @@ func startLocalStdio(ctx context.Context, server, command string, env map[string
 		conn:   newConn(stdout, stdin, func() { _ = stdin.Close(); killTree(cmd.Process.Pid) }),
 		closer: closer,
 	}
-	if err := c.initialize(ctx); err != nil {
+	if err := c.handshake(ctx, era); err != nil {
 		c.Close()
 		return nil, err
 	}
 	return c, nil
 }
 
-// newClientWithConn builds a Client over an arbitrary transport (used by tests).
-// A non-nil closer is also the transport's abort function.
+// newClientWithConn builds a legacy-era Client over an arbitrary transport (used
+// by tests). A non-nil closer is also the transport's abort function.
 func newClientWithConn(ctx context.Context, server string, r io.Reader, w io.Writer, closer io.Closer) (*Client, error) {
+	return newClientWithEra(ctx, EraLegacy, server, r, w, closer)
+}
+
+func newClientWithEra(ctx context.Context, era, server string, r io.Reader, w io.Writer, closer io.Closer) (*Client, error) {
 	var abort func()
 	if closer != nil {
 		abort = func() { _ = closer.Close() }
 	}
 	c := &Client{server: server, conn: newConn(r, w, abort), closer: closer}
-	if err := c.initialize(ctx); err != nil {
+	if err := c.handshake(ctx, era); err != nil {
 		c.Close()
 		return nil, err
 	}

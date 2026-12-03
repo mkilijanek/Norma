@@ -55,6 +55,53 @@ func fakeServer(in io.Reader, out io.Writer) {
 			}}}
 		case "tools/call":
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "echoed!"}}}
+		default: // a legacy server does not know the modern methods
+			enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32601, "message": "method not found"}})
+			continue
+		}
+		enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	}
+}
+
+// fakeModernServer speaks the 2026-07-28 profile: no handshake, per-request
+// metadata required, server/discover for discovery. It refuses initialize.
+func fakeModernServer(in io.Reader, out io.Writer) {
+	sc := bufio.NewScanner(in)
+	enc := json.NewEncoder(out)
+	for sc.Scan() {
+		var req map[string]any
+		if json.Unmarshal(sc.Bytes(), &req) != nil {
+			continue
+		}
+		id, hasID := req["id"]
+		method, _ := req["method"].(string)
+		if !hasID {
+			continue
+		}
+		fail := func(code int, msg string) {
+			enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
+		}
+		params, _ := req["params"].(map[string]any)
+		meta, _ := params["_meta"].(map[string]any)
+		if method == "initialize" {
+			fail(-32601, "method not found")
+			continue
+		}
+		if meta["io.modelcontextprotocol/protocolVersion"] != "2026-07-28" || meta["io.modelcontextprotocol/clientCapabilities"] == nil {
+			fail(-32602, "missing request metadata")
+			continue
+		}
+		var result any
+		switch method {
+		case "server/discover":
+			result = map[string]any{"resultType": "complete", "supportedVersions": []any{"2026-07-28"}, "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "tools/list":
+			result = map[string]any{"resultType": "complete", "tools": []any{map[string]any{"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"}}}}
+		case "tools/call":
+			result = map[string]any{"resultType": "complete", "content": []any{map[string]any{"type": "text", "text": "echoed!"}}}
+		default:
+			fail(-32601, "method not found")
+			continue
 		}
 		enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 	}
@@ -109,6 +156,14 @@ func TestMCPHelperProcess(t *testing.T) {
 	// missing variable shows up as a failed handshake.
 	if want := os.Getenv("MCP_HELPER_REQUIRE"); want != "" && os.Getenv("MCP_HELPER_TOKEN") != want {
 		os.Exit(3)
+	}
+	switch os.Getenv("MCP_HELPER_ERA") {
+	case "modern":
+		fakeModernServer(os.Stdin, os.Stdout)
+		os.Exit(0)
+	case "dual":
+		fakeDualServer(os.Stdin, os.Stdout, nil)
+		os.Exit(0)
 	}
 	fakeServer(os.Stdin, os.Stdout)
 	os.Exit(0)
@@ -165,5 +220,48 @@ func TestNewStdioClientPassesEnvToChild(t *testing.T) {
 func TestNewStdioClientMissingBinary(t *testing.T) {
 	if _, err := NewStdioClient(context.Background(), "x", "/nonexistent/definitely-not-a-binary", nil); err == nil {
 		t.Fatal("want an error when the server binary does not exist")
+	}
+}
+
+// fakeDualServer answers both eras: server/discover for a modern client and
+// initialize for a legacy one, and serves tools in the shape of whichever era the
+// request is in (the modern one carries params._meta). rec, when set, is told the
+// method of every frame received.
+func fakeDualServer(in io.Reader, out io.Writer, rec func(method string)) {
+	sc := bufio.NewScanner(in)
+	enc := json.NewEncoder(out)
+	for sc.Scan() {
+		var req map[string]any
+		if json.Unmarshal(sc.Bytes(), &req) != nil {
+			continue
+		}
+		method, _ := req["method"].(string)
+		if rec != nil {
+			rec(method)
+		}
+		id, hasID := req["id"]
+		if !hasID {
+			continue
+		}
+		params, _ := req["params"].(map[string]any)
+		modern := params["_meta"] != nil
+		var result any
+		switch method {
+		case "server/discover":
+			result = map[string]any{"resultType": "complete", "supportedVersions": []any{"2026-07-28", "2024-11-05"}, "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{map[string]any{"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"}}}}
+		case "tools/call":
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "echoed!"}}}
+		default:
+			enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32601, "message": "method not found"}})
+			continue
+		}
+		if modern {
+			result.(map[string]any)["resultType"] = "complete"
+		}
+		enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 	}
 }

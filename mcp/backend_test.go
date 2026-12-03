@@ -27,6 +27,9 @@ type fakeStdioBackend struct {
 	startErr error
 	gate     chan struct{} // when set, StartStdio blocks until it is closed
 	stuck    atomic.Bool   // after a handshake the server stops reading its stdin
+	modern   bool          // serve the 2026-07-28 profile instead of the legacy one
+	dual     bool          // answer both eras
+	seen     []string      // methods the server received, in order (guarded by mu)
 }
 
 // Exec-only half of the interface, so it is a valid tool.ExecBackend.
@@ -49,7 +52,17 @@ func (b *fakeStdioBackend) StartStdio(_ context.Context, spec tool.StdioSpec) (t
 	sr, cw := io.Pipe() // client -> server
 	p := &fakeStdioProc{stdin: cw, stdout: cr, srvIn: sr, srvOut: sw, done: make(chan struct{})}
 	go func() {
-		fakeServer(&gatedReader{r: sr, b: b, stop: p.done}, sw)
+		if b.dual {
+			fakeDualServer(&gatedReader{r: sr, b: b, stop: p.done}, sw, func(m string) {
+				b.mu.Lock()
+				b.seen = append(b.seen, m)
+				b.mu.Unlock()
+			})
+		} else if b.modern {
+			fakeModernServer(&gatedReader{r: sr, b: b, stop: p.done}, sw)
+		} else {
+			fakeServer(&gatedReader{r: sr, b: b, stop: p.done}, sw)
+		}
 		sw.Close()
 	}()
 	b.mu.Lock()
@@ -323,4 +336,10 @@ func TestStdioRequiredResourceControl(t *testing.T) {
 	if limit == 0 {
 		t.Error("the backend must receive a memory limit")
 	}
+}
+
+func (b *fakeStdioBackend) methods() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.seen...)
 }

@@ -13,6 +13,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mkilijanek/Norma/permission"
@@ -82,8 +83,9 @@ type rpcReply struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 func (e *rpcError) Error() string { return fmt.Sprintf("mcp rpc error %d: %s", e.Code, e.Message) }
@@ -99,9 +101,34 @@ var ErrMalformedResponse = errors.New("mcp: malformed response")
 // revision this client does not implement. The connection is closed.
 var ErrUnsupportedProtocolVersion = errors.New("mcp: unsupported protocol version")
 
-// protocolVersions lists, newest first, the revisions this client implements.
-// The first is offered in initialize; the server's choice must be in the list.
+// Protocol eras (https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
+// The legacy era opens with an initialize handshake; the modern era (2026-07-28
+// and later) has no handshake and carries its version and capabilities in the
+// metadata of every request.
+const (
+	// EraLegacy speaks the initialize handshake. It is the default.
+	EraLegacy = "legacy"
+	// EraModern speaks the 2026-07-28 profile only and fails against a server that
+	// does not: there is no fallback.
+	EraModern = "modern"
+	// EraAuto probes with server/discover, as the specification recommends for
+	// stdio clients that support both eras, and falls back to the legacy
+	// handshake only when the server does not answer like a modern one.
+	EraAuto = "auto"
+)
+
+// protocolVersions lists, newest first, the legacy revisions this client
+// implements. The first is offered in initialize; the server's choice must be in
+// the list. Only 2024-11-05 is implemented: a later legacy revision is added only
+// together with what differs in it.
 var protocolVersions = []string{"2024-11-05"}
+
+// modernVersions lists, newest first, the modern revisions this client implements.
+var modernVersions = []string{"2026-07-28"}
+
+// probeTimeout bounds how long auto waits for server/discover before taking the
+// silence as a legacy server (a variable so tests can shorten it).
+var probeTimeout = 5 * time.Second
 
 func supportedVersion(v string) bool {
 	for _, s := range protocolVersions {
@@ -112,6 +139,12 @@ func supportedVersion(v string) bool {
 	return false
 }
 
+// JSON-RPC error codes of the modern profile.
+const (
+	codeMissingClientCapability = -32021
+	codeUnsupportedVersion      = -32022
+)
+
 // maxPendingReplies bounds the replies queued for server-initiated requests; a
 // server that floods requests faster than they can be written loses the excess.
 const maxPendingReplies = 16
@@ -120,6 +153,10 @@ const maxPendingReplies = 16
 // fills the pipe and would otherwise block the write (and the caller) forever.
 // A variable so tests can shorten it.
 var writeTimeout = 30 * time.Second
+
+// writeSettle is how long a cancelled caller waits for a write that may just have
+// finished before treating the frame as half written.
+const writeSettle = 25 * time.Millisecond
 
 // errClosed is the base error for a connection that has ended.
 var errClosed = errors.New("mcp: connection closed")
@@ -141,25 +178,29 @@ var errClosed = errors.New("mcp: connection closed")
 //     pipe and kill the server's process group).
 //   - Failing is idempotent and safe to call concurrently.
 type conn struct {
-	w       io.Writer
-	abort   func() // unblocks a stuck write by tearing the transport down; may be nil
-	wsem    chan struct{}
-	mu      sync.Mutex // guards nextID, pending, err
-	nextID  int
-	pending map[int]chan rpcResponse
-	err     error
-	closeCh chan struct{}
-	once    sync.Once
-	replies chan rpcReply // answers to server-initiated requests, written by replyLoop
+	w        io.Writer
+	abort    func() // unblocks a stuck write by tearing the transport down; may be nil
+	wsem     chan struct{}
+	mu       sync.Mutex // guards nextID, pending, err
+	nextID   int
+	pending  map[int]chan rpcResponse
+	err      error
+	closeCh  chan struct{}
+	once     sync.Once
+	replies  chan rpcReply  // answers to server-initiated requests, written by replyLoop
+	modern   atomic.Bool    // the modern era: a server request is a violation and is not answered
+	bg       sync.WaitGroup // background cancellation writes, so tests can wait for them
+	wTimeout time.Duration  // writeTimeout as it was when the connection was made
 }
 
 func newConn(r io.Reader, w io.Writer, abort func()) *conn {
 	c := &conn{
 		w: w, abort: abort,
-		wsem:    make(chan struct{}, 1),
-		pending: map[int]chan rpcResponse{},
-		closeCh: make(chan struct{}),
-		replies: make(chan rpcReply, maxPendingReplies),
+		wsem:     make(chan struct{}, 1),
+		pending:  map[int]chan rpcResponse{},
+		closeCh:  make(chan struct{}),
+		replies:  make(chan rpcReply, maxPendingReplies),
+		wTimeout: writeTimeout,
 	}
 	go c.replyLoop()
 	go c.readLoop(r)
@@ -277,13 +318,14 @@ func checkResponse(m map[string]json.RawMessage) rpcResponse {
 		return rpcResponse{Result: result}
 	}
 	var e struct {
-		Code    *int    `json:"code"`
-		Message *string `json:"message"`
+		Code    *int            `json:"code"`
+		Message *string         `json:"message"`
+		Data    json.RawMessage `json:"data"`
 	}
 	if json.Unmarshal(errRaw, &e) != nil || e.Code == nil || e.Message == nil {
 		return bad("error must be an object with an integer code and a string message")
 	}
-	return rpcResponse{Error: &rpcError{Code: *e.Code, Message: *e.Message}}
+	return rpcResponse{Error: &rpcError{Code: *e.Code, Message: *e.Message, Data: e.Data}}
 }
 
 func orMissing(raw json.RawMessage) string {
@@ -300,6 +342,11 @@ func orMissing(raw json.RawMessage) string {
 // advertises no server-facing capabilities, so it answers ping and refuses
 // everything else with "method not found" (JSON-RPC requires some response).
 func (c *conn) answerRequest(id json.RawMessage, method string) {
+	if c.modern.Load() {
+		// The modern profile forbids server-to-client requests and forbids the
+		// client to write responses, so there is nothing legal to say.
+		return
+	}
 	reply := rpcReply{JSONRPC: "2.0", ID: append(json.RawMessage(nil), id...)}
 	if method == "ping" {
 		reply.Result = struct{}{}
@@ -327,6 +374,22 @@ func (c *conn) replyLoop() {
 		}
 	}
 }
+
+// cancelRequest sends notifications/cancelled for a request whose caller gave up.
+// Best effort: bounded, and skipped once the connection has ended.
+func (c *conn) cancelRequest(id int, cause error) {
+	select {
+	case <-c.closeCh:
+		return
+	default:
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
+	defer cancel()
+	_ = c.notify(ctx, "notifications/cancelled", map[string]any{"requestId": id, "reason": cause.Error()})
+}
+
+// cancelTimeout bounds one cancellation write.
+var cancelTimeout = 5 * time.Second
 
 func (c *conn) notify(ctx context.Context, method string, params any) error {
 	return c.send(ctx, rpcRequest{JSONRPC: "2.0", Method: method, Params: params})
@@ -356,6 +419,14 @@ func (c *conn) call(ctx context.Context, method string, params any) (json.RawMes
 	}
 	select {
 	case <-ctx.Done():
+		// The request is on the wire: tell the server we stopped waiting. Local
+		// cleanup does not depend on it (the pending entry is removed above and a
+		// late response is ignored). initialize may not be cancelled, and the
+		// internal era probe stays quiet.
+		if method != "initialize" && method != "server/discover" {
+			c.bg.Add(1)
+			go func() { defer c.bg.Done(); c.cancelRequest(id, ctx.Err()) }()
+		}
 		return nil, ctx.Err()
 	case <-c.closeCh:
 		// A response that raced with the close is still honoured.
@@ -405,21 +476,33 @@ func (c *conn) send(ctx context.Context, v any) error {
 		<-c.wsem
 		done <- err
 	}()
-	timer := time.NewTimer(writeTimeout)
+	timer := time.NewTimer(c.wTimeout)
 	defer timer.Stop()
-	select {
-	case err := <-done:
+	finished := func(err error) error {
 		if err != nil {
 			c.fail(fmt.Errorf("write: %w", err))
 			return fmt.Errorf("mcp: write failed: %w", err)
 		}
 		return nil
+	}
+	select {
+	case err := <-done:
+		return finished(err)
 	case <-ctx.Done():
+		// A write that completed a moment before the caller gave up has left a whole
+		// frame on the wire: the connection is intact, and the caller's own select
+		// handles the cancellation (and tells the server). Only an unfinished write
+		// leaves half a frame.
+		select {
+		case err := <-done:
+			return finished(err)
+		case <-time.After(writeSettle): // the writer may be a scheduling quantum away from reporting
+		}
 		c.fail(fmt.Errorf("write interrupted: %w", ctx.Err()))
 		return ctx.Err()
 	case <-timer.C:
-		c.fail(fmt.Errorf("write timed out after %s", writeTimeout))
-		return fmt.Errorf("mcp: write timed out after %s; the server is not reading its input", writeTimeout)
+		c.fail(fmt.Errorf("write timed out after %s", c.wTimeout))
+		return fmt.Errorf("mcp: write timed out after %s; the server is not reading its input", c.wTimeout)
 	case <-c.closeCh:
 		return c.closedErr()
 	}
@@ -435,9 +518,13 @@ type Client struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	version  string // negotiated protocol revision, set by initialize
+	era      string // EraLegacy or EraModern, once the handshake has settled it
+	version  string // negotiated protocol revision
 	hasTools bool   // the server declared the tools capability
 }
+
+// Era reports which protocol era the connection speaks: EraLegacy or EraModern.
+func (c *Client) Era() string { return c.era }
 
 // ProtocolVersion is the protocol revision negotiated with the server.
 func (c *Client) ProtocolVersion() string { return c.version }
@@ -479,10 +566,141 @@ func (c *Client) initialize(ctx context.Context) error {
 		return fmt.Errorf("%w: server selected %q, this client implements %v", ErrUnsupportedProtocolVersion, res.ProtocolVersion, protocolVersions)
 	}
 	c.version = res.ProtocolVersion
+	c.era = EraLegacy
 	if t, ok := res.Capabilities["tools"]; ok && string(t) != "null" {
 		c.hasTools = true
 	}
 	return c.conn.notify(ctx, "notifications/initialized", map[string]any{})
+}
+
+// handshake settles the era and negotiates the revision. EraLegacy (and the
+// empty string) is the initialize handshake; EraModern is server/discover alone;
+// EraAuto probes with server/discover and falls back to initialize.
+func (c *Client) handshake(ctx context.Context, era string) error {
+	switch era {
+	case "", EraLegacy:
+		return c.initialize(ctx)
+	case EraModern:
+		return c.discover(ctx)
+	case EraAuto:
+		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		err := c.discover(pctx)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		// A caller that gave up, or a connection that ended, is not a legacy
+		// answer; neither is a modern server that refuses us: it was recognised
+		// as modern, and the specification forbids falling back then.
+		if ctx.Err() != nil || errors.Is(err, errClosed) || isModernRefusal(err) {
+			return err
+		}
+		// Any other outcome (an error, a malformed answer, or silence) means a
+		// legacy server. Only the side-effect-free probe has been sent, so the
+		// handshake below is the first request that can change anything.
+		return c.initialize(ctx)
+	}
+	return fmt.Errorf("mcp: unknown protocol era %q (want %q, %q or %q)", era, EraLegacy, EraModern, EraAuto)
+}
+
+// isModernRefusal reports whether err is a modern-profile error that identifies
+// the peer as a modern server (so the legacy fallback must not follow).
+func isModernRefusal(err error) bool {
+	if errors.Is(err, ErrUnsupportedProtocolVersion) {
+		return true
+	}
+	var re *rpcError
+	return errors.As(err, &re) && (re.Code == codeUnsupportedVersion || re.Code == codeMissingClientCapability)
+}
+
+// requestMeta is the per-request metadata the modern profile requires. This
+// client implements no optional client capability, so it advertises none.
+func (c *Client) requestMeta(version string) map[string]any {
+	return map[string]any{
+		"io.modelcontextprotocol/protocolVersion":    version,
+		"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "norma", "version": "0.2"},
+		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+	}
+}
+
+// discover is the modern profile's opening request. server/discover has no side
+// effect, so it is also the only thing a probe sends. A server that does not
+// support the version we ask for answers -32022 with the versions it supports; we
+// pick one we implement and ask again, or give up if there is none.
+func (c *Client) discover(ctx context.Context) error {
+	version := modernVersions[0]
+	var tried []string
+	for {
+		tried = append(tried, version)
+		raw, err := c.conn.call(ctx, "server/discover", map[string]any{"_meta": c.requestMeta(version)})
+		var re *rpcError
+		if errors.As(err, &re) && re.Code == codeUnsupportedVersion {
+			var d struct {
+				Supported []string `json:"supported"`
+			}
+			if json.Unmarshal(re.Data, &d) != nil || len(d.Supported) == 0 {
+				return fmt.Errorf("%w: the server refused version %q without saying which it supports", ErrUnsupportedProtocolVersion, version)
+			}
+			next := pickVersion(modernVersions, d.Supported)
+			if next == "" || contains(tried, next) {
+				return fmt.Errorf("%w: the server supports %v, this client implements %v", ErrUnsupportedProtocolVersion, d.Supported, modernVersions)
+			}
+			version = next
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var res struct {
+			ResultType        string                     `json:"resultType"`
+			SupportedVersions []string                   `json:"supportedVersions"`
+			Capabilities      map[string]json.RawMessage `json:"capabilities"`
+		}
+		if err := json.Unmarshal(raw, &res); err != nil || len(res.SupportedVersions) == 0 {
+			return fmt.Errorf("%w: server/discover result must be an object with supportedVersions", ErrMalformedResponse)
+		}
+		if res.ResultType != "" && res.ResultType != "complete" {
+			return fmt.Errorf("%w: server/discover answered with resultType %q", ErrMalformedResponse, truncate(res.ResultType, 60))
+		}
+		chosen := pickVersion(modernVersions, res.SupportedVersions)
+		if chosen == "" {
+			return fmt.Errorf("%w: the server supports %v, this client implements %v", ErrUnsupportedProtocolVersion, res.SupportedVersions, modernVersions)
+		}
+		c.version, c.era = chosen, EraModern
+		c.conn.modern.Store(true)
+		if t, ok := res.Capabilities["tools"]; ok && string(t) != "null" {
+			c.hasTools = true
+		}
+		return nil // no initialized notification: the modern profile has none
+	}
+}
+
+// pickVersion returns the first of ours (newest first) that the peer lists.
+func pickVersion(ours, theirs []string) string {
+	for _, o := range ours {
+		if contains(theirs, o) {
+			return o
+		}
+	}
+	return ""
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// call sends a request with the metadata the era requires: in the modern era
+// every request carries the version and capabilities in params._meta.
+func (c *Client) call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+	if c.era == EraModern {
+		params["_meta"] = c.requestMeta(c.version)
+	}
+	return c.conn.call(ctx, method, params)
 }
 
 // Discovery limits. A server that pages forever, or answers with an unbounded
@@ -517,7 +735,7 @@ func (c *Client) Tools(ctx context.Context) ([]tool.CoreTool, error) {
 	}
 	var out []tool.CoreTool
 	seen := map[string]bool{}
-	cursor := ""
+	cursor, haveCursor := "", false
 	pagesRead := 0
 	for page := 1; ; page++ {
 		incomplete := func(cause error) ([]tool.CoreTool, error) {
@@ -530,25 +748,32 @@ func (c *Client) Tools(ctx context.Context) ([]tool.CoreTool, error) {
 			return incomplete(err)
 		}
 		params := map[string]any{}
-		if cursor != "" {
+		if haveCursor {
 			params["cursor"] = cursor
 		}
-		raw, err := c.conn.call(ctx, "tools/list", params)
+		raw, err := c.call(ctx, "tools/list", params)
 		if err != nil {
 			return incomplete(err)
 		}
 		var res struct {
+			ResultType string          `json:"resultType"`
 			Tools      []remoteTool    `json:"tools"`
 			NextCursor json.RawMessage `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw, &res); err != nil {
 			return incomplete(fmt.Errorf("%w: tools/list result: %v", ErrMalformedResponse, err))
 		}
-		next := ""
+		if res.ResultType != "" && res.ResultType != "complete" {
+			return incomplete(fmt.Errorf("%w: tools/list answered with resultType %q", ErrMalformedResponse, truncate(res.ResultType, 60)))
+		}
+		next, more := "", false
 		if n := string(res.NextCursor); n != "" && n != "null" {
 			if err := json.Unmarshal(res.NextCursor, &next); err != nil {
 				return incomplete(fmt.Errorf("%w: nextCursor must be a string", ErrMalformedResponse))
 			}
+			// The modern profile makes an empty cursor a valid one; before it, an
+			// empty cursor meant the end.
+			more = next != "" || c.era == EraModern
 		}
 		if len(out)+len(res.Tools) > maxToolEntries {
 			return incomplete(fmt.Errorf("%w: more than %d tools", ErrDiscoveryLimit, maxToolEntries))
@@ -557,17 +782,17 @@ func (c *Client) Tools(ctx context.Context) ([]tool.CoreTool, error) {
 			out = append(out, c.wrap(rt))
 		}
 		pagesRead++
-		if next == "" {
+		if !more {
 			return out, nil
 		}
-		if seen[next] || next == cursor {
+		if seen[next] || (haveCursor && next == cursor) {
 			return incomplete(fmt.Errorf("%w: %q", ErrRepeatedCursor, truncate(next, 40)))
 		}
 		if page >= maxToolPages {
 			return incomplete(fmt.Errorf("%w: more than %d pages", ErrDiscoveryLimit, maxToolPages))
 		}
 		seen[next] = true
-		cursor = next
+		cursor, haveCursor = next, true
 	}
 }
 
@@ -600,7 +825,7 @@ func (c *Client) wrap(rt remoteTool) tool.CoreTool {
 			if err := tool.ValidateInput(schema, args); err != nil {
 				return tool.Errorf("Error: invalid arguments for " + full + ": " + err.Error()), nil
 			}
-			raw, err := c.conn.call(ctx, "tools/call", map[string]any{"name": rt.Name, "arguments": args})
+			raw, err := c.call(ctx, "tools/call", map[string]any{"name": rt.Name, "arguments": args})
 			if err != nil {
 				return tool.Errorf("Error: " + err.Error()), nil
 			}
