@@ -258,6 +258,30 @@ These tools read and write through bounded, atomic operations. They are **not a 
 - **`Close` is idempotent and safe to call concurrently** with calls and with itself. It ends the connection (pending calls return at once), closes the server's stdin, gives it about 1.5 seconds to exit, then kills the whole process group, also after a clean exit so a server's background children do not outlive it, and reaps the server (bounded to 5 seconds).
 - **Limit:** a descendant that deliberately left the process group (`setsid`) is not reached; containing that needs a container or cgroup, which is what an execution backend is for. On Windows the tree kill is best effort (`taskkill /T`). There is no `notifications/cancelled` message to the server on a cancelled call.
 
+## Diagnosing MCP problems with the MCP Inspector
+
+When a tool list looks wrong, a call fails, or a server connects for one host but not for the SDK, ask the server directly with the [MCP Inspector](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector) and compare with what `mcp.Client` reports. `scripts/mcp-inspect.sh` wraps its CLI (`npx @modelcontextprotocol/inspector --cli ... --format json`) and checks the Node version first (22.23.4+, 24.22.1+ or 26.12.1+ is required):
+
+**Not run against the real Inspector** (the development machine has Node 18, which it does not support); the commands below were assembled from its documentation and checked only for the arguments the script passes on.
+
+```sh
+scripts/mcp-inspect.sh -- node build/index.js -- --method initialize
+scripts/mcp-inspect.sh -- node build/index.js -- --method tools/list
+scripts/mcp-inspect.sh -e API_KEY=... -- node build/index.js -- --method tools/call --tool-name echo --tool-arg msg=hi
+scripts/mcp-inspect.sh --era auto -- node build/index.js -- --method tools/list   # modern era; see #85
+```
+
+| Symptom in the SDK | What to compare |
+| --- | --- |
+| `ErrUnsupportedProtocolVersion` | `--method initialize`: the `protocolVersion` the server selects. |
+| `Tools` empty, `HasTools()` false | `initialize` output: is `capabilities.tools` declared? |
+| `ErrIncompleteDiscovery`, `ErrRepeatedCursor`, `ErrDiscoveryLimit` | `tools/list` through the Inspector (its CLI has no `--cursor` for it; the web UI's `paginatedLists` pages one list at a time and its Protocol tab shows the raw frames). |
+| A result looks empty or has `[MCP ... not shown]` markers | `tools/call` output: the raw `content` blocks, `isError` and `structuredContent`. |
+| `invalid arguments for mcp__...` | The tool's `inputSchema` in `tools/list`. |
+| `ErrMalformedResponse` | The Inspector's Protocol tab shows the exact frame (web UI only). |
+
+Inspector exit codes help in scripts: `0` success, `3` auth required, `4` server unreachable, `5` the tool reported an error. The Inspector gives a stdio server only a short environment allowlist plus the `-e` values, while a local `mcp.NewStdioClient` server inherits the host's environment (minus scrubbed names, see the environment notes near the top), so a server that behaves differently in the two may depend on an inherited variable. A stdio server runs as you; wrap an untrusted one, for example `scripts/mcp-inspect.sh -- docker run -i --rm --network none IMAGE -- --method tools/list`. The package version is pinned in the script (`MCP_INSPECTOR_VERSION` overrides it) because it runs code from npm. The script is a diagnostic aid only: nothing in the SDK or its tests depends on it.
+
 ## Execution backend (preview)
 
 `agentcore.Options.ExecBackend` (also `harness.QueryInput.Exec`, `subagent.Config.Exec`, `coordinator.Config.Exec`) lets a host run Bash and Monitor somewhere other than the host process tree. Nil, the default, is local execution and behaves exactly as before. The SDK has no dependency on any VM or container runtime and makes **no isolation or performance claim** about a backend; that is for the backend's implementer and its integration tests.
