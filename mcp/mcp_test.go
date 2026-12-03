@@ -48,7 +48,7 @@ func fakeServer(in io.Reader, out io.Writer) {
 		var result any
 		switch method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}}
+			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "fake", "version": "1"}}
 		case "tools/list":
 			result = map[string]any{"tools": []any{map[string]any{
 				"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"},
@@ -94,9 +94,9 @@ func fakeModernServer(in io.Reader, out io.Writer) {
 		var result any
 		switch method {
 		case "server/discover":
-			result = map[string]any{"resultType": "complete", "supportedVersions": []any{"2026-07-28"}, "capabilities": map[string]any{"tools": map[string]any{}}}
+			result = map[string]any{"resultType": "complete", "ttlMs": 0, "cacheScope": "private", "supportedVersions": []any{"2026-07-28"}, "capabilities": map[string]any{"tools": map[string]any{}}}
 		case "tools/list":
-			result = map[string]any{"resultType": "complete", "tools": []any{map[string]any{"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"}}}}
+			result = map[string]any{"resultType": "complete", "ttlMs": 0, "cacheScope": "private", "tools": []any{map[string]any{"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"}}}}
 		case "tools/call":
 			result = map[string]any{"resultType": "complete", "content": []any{map[string]any{"type": "text", "text": "echoed!"}}}
 		default:
@@ -250,7 +250,7 @@ func fakeDualServer(in io.Reader, out io.Writer, rec func(method string)) {
 		case "server/discover":
 			result = map[string]any{"resultType": "complete", "supportedVersions": []any{"2026-07-28", "2024-11-05"}, "capabilities": map[string]any{"tools": map[string]any{}}}
 		case "initialize":
-			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}}
+			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "fake", "version": "1"}}
 		case "tools/list":
 			result = map[string]any{"tools": []any{map[string]any{"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"}}}}
 		case "tools/call":
@@ -260,7 +260,11 @@ func fakeDualServer(in io.Reader, out io.Writer, rec func(method string)) {
 			continue
 		}
 		if modern {
-			result.(map[string]any)["resultType"] = "complete"
+			r := result.(map[string]any)
+			r["resultType"] = "complete"
+			if method == "tools/list" || method == "server/discover" { // the real Inspector requires both
+				r["ttlMs"], r["cacheScope"] = 0, "private"
+			}
 		}
 		enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 	}

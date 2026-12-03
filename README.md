@@ -264,7 +264,7 @@ These tools read and write through bounded, atomic operations. They are **not a 
 
 When a tool list looks wrong, a call fails, or a server connects for one host but not for the SDK, ask the server directly with the [MCP Inspector](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector) and compare with what `mcp.Client` reports. `scripts/mcp-inspect.sh` wraps its CLI (`npx @modelcontextprotocol/inspector --cli ... --format json`) and checks the Node version first (22.23.4+, 24.22.1+ or 26.12.1+ is required):
 
-**Not run against the real Inspector** (the development machine has Node 18, which it does not support); the commands below were assembled from its documentation and checked only for the arguments the script passes on.
+Checked against the real Inspector (package 2.17.0, Node 22.23.5): `tools/list` in the legacy, auto and modern eras and a modern `tools/call`, with the SDK test helper as the server (`go test -c ./mcp`, then `-e GO_WANT_MCP_HELPER=1 -e MCP_HELPER_ERA=dual -- mcp.test -test.run=^TestMCPHelperProcess$`). That exercised the script and the Inspector as a client of our fake servers; it is not an independent check of `mcp.Client`, and no third-party MCP server was tried.
 
 ```sh
 scripts/mcp-inspect.sh -- node build/index.js -- --method initialize
