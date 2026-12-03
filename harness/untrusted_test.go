@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -252,7 +254,7 @@ func TestUntrustedBoundarySystemNote(t *testing.T) {
 // tool_result stays within the cap; with the option off the head budget is the
 // full cap, as before.
 func TestUntrustedBoundaryCapHoldsBackOverhead(t *testing.T) {
-	if got := boundaryCap(30000, boundaryReserve("")); got != 30000-boundaryOverhead {
+	if got := boundaryCap(30000, boundaryReserve("")); got != 30000-boundaryReserve("") {
 		t.Fatalf("boundaryCap(30000) = %d", got)
 	}
 	if got := boundaryCap(100, boundaryReserve("")); got != 50 {
@@ -415,5 +417,68 @@ func TestUntrustedBoundaryExtraNotFramed(t *testing.T) {
 	}
 	if strings.Contains(msgs[3].Text(), "UNTRUSTED_OUTPUT") {
 		t.Fatalf("Extra message framed: %q", msgs[3].Text())
+	}
+}
+
+// The reserve covers the frame and the text capture writes around the preview,
+// and grows with the output-directory path (#81).
+func TestBoundaryReserveTracksCaptureNotice(t *testing.T) {
+	if got, want := boundaryReserve(""), boundaryOverhead+tool.CaptureNoticeBound(""); got != want {
+		t.Fatalf("reserve %d, want %d", got, want)
+	}
+	short, long := boundaryReserve("/a"), boundaryReserve("/"+strings.Repeat("d", 100))
+	if long-short < 99 {
+		t.Fatalf("the reserve must track the path length: %d vs %d", short, long)
+	}
+	if boundaryReserve("/a") <= boundaryReserve("") {
+		t.Fatal("a spill notice needs more room than the omission note alone")
+	}
+}
+
+// TestUntrustedBoundaryRealBashWithinCap is #81 end to end: the real Bash tool
+// prints far more than the cap, the framed tool_result (omission note, tail and
+// persisted-output notice included) stays within MaxToolOutputChars, for short
+// and long output directories.
+func TestUntrustedBoundaryRealBashWithinCap(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	const max = 30000
+	longDir := t.TempDir()
+	for len(longDir) < 110 {
+		longDir = filepath.Join(longDir, "nested-spill-dir")
+	}
+	cases := []struct{ name, dir string }{{"no dir", ""}, {"short dir", t.TempDir()}, {"110-char dir", longDir}}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.dir != "" {
+				if err := os.MkdirAll(c.dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := &scriptedModel{turns: [][]llm.StreamEvent{
+				toolTurn("c1", "Bash", `{"command":"yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 5242880"}`),
+				textTurn("done"),
+			}}
+			msgs := drain(t, QueryInput{
+				Messages:                []llm.Message{llm.UserText("go")},
+				Tools:                   tool.NewRegistry(tool.NewBash()),
+				PermissionMode:          permission.ModeBypass,
+				WorkingDir:              t.TempDir(),
+				MaxToolOutputChars:      max,
+				ToolOutputDir:           c.dir,
+				UntrustedOutputBoundary: true,
+			}, QueryDeps{CallModel: m.call}).Messages
+			got := msgs[2].Content[0].Content[0].Text
+			if !strings.HasPrefix(got, testOpenPrefix) || !strings.Contains(got, "bytes of earlier output omitted") {
+				t.Fatalf("expected a framed, truncated Bash result: %q", got[:min(200, len(got))])
+			}
+			if c.dir != "" && !strings.Contains(got, "<persisted-output>") {
+				t.Fatalf("no spill notice with a directory")
+			}
+			if len(got) > max {
+				t.Fatalf("framed tool_result is %d bytes, %d over the cap %d", len(got), len(got)-max, max)
+			}
+		})
 	}
 }

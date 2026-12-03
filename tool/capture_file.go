@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -29,6 +31,48 @@ var maxSpillBytes int64 = maxTaskOutputBytes
 // A copy that failed or hit maxSpillBytes says so; it never claims to be the full
 // output. A file that cannot be read yields an explicit error text, not an empty
 // "no output" result.
+// The text around the saved preview. Kept as formats so CaptureNoticeBound
+// measures exactly what captureTaskOutput writes.
+const (
+	omittedNoDirFmt   = "[%d bytes of earlier output omitted: no output directory is configured, so it was not saved]\n"
+	omittedSavedFmt   = "[%d bytes of earlier output omitted; see the saved copy named at the end]\n"
+	spillTruncatedFmt = "\n\n... <persisted-output>[Output too large: %d bytes; only the first %d bytes (the spill limit) were saved to  %s  sha256 %s; the rest was not preserved </persisted-output>"
+	spillFullFmt      = "\n\n... <persisted-output>[Output too large: full %d bytes / %d lines.Full output saved to  %s  sha256 %s </persisted-output>"
+	spillFailedFmt    = "\n\n[Output too large: %d bytes; saving the full output failed (%v); only this tail is available]"
+)
+
+// CaptureNoticeBound is an upper bound on the bytes a captured Bash result adds
+// around its preview (the last output-limit bytes): the omission note before it
+// and the persisted-output notice after it. dir is the configured output
+// directory ("" when none). A host that frames the result (the harness's
+// untrusted-output boundary) subtracts this from the cap so the framed result
+// still fits. It assumes the widest numbers (20 digits) and a 64-hex digest.
+func CaptureNoticeBound(dir string) int {
+	const num, sum = int64(math.MaxInt64), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if dir == "" {
+		return len(fmt.Sprintf(omittedNoDirFmt, num))
+	}
+	var abs string
+	if a, err := filepath.Abs(dir); err == nil {
+		abs = a
+	} else {
+		abs = dir + strings.Repeat("x", 256) // Abs failed; the host's own fallback pads the same way
+	}
+	path := filepath.Join(abs, "output-9999999999-18446744073709551615.txt")
+	n := len(fmt.Sprintf(omittedSavedFmt, num))
+	trunc := len(fmt.Sprintf(spillTruncatedFmt, num, num, path, sum))
+	full := len(fmt.Sprintf(spillFullFmt, num, num, path, sum))
+	failed := len(fmt.Sprintf(spillFailedFmt, num, strings.Repeat("x", len(path)+128))) // an error text names the file
+	m := trunc
+	if full > m {
+		m = full
+	}
+	if failed > m {
+		m = failed
+	}
+	return n + m
+}
+
 func captureTaskOutput(m *Manager, tc *ToolContext, id string) string {
 	t, ok := m.taskByID(id)
 	if !ok {
@@ -66,9 +110,9 @@ func captureTaskOutput(m *Manager, tc *ToolContext, id string) string {
 	if tc == nil || tc.OutputDir == "" {
 		// No place to keep the rest. Say what was lost instead of pointing at a
 		// file that Forget is about to delete.
-		return fmt.Sprintf("[%d bytes of earlier output omitted: no output directory is configured, so it was not saved]\n", omitted) + tail
+		return fmt.Sprintf(omittedNoDirFmt, omitted) + tail
 	}
-	preview := fmt.Sprintf("[%d bytes of earlier output omitted; see the saved copy named at the end]\n", omitted) + tail
+	preview := fmt.Sprintf(omittedSavedFmt, omitted) + tail
 
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return preview + fmt.Sprintf("\n\n[Output too large: %d bytes; saving it failed (%v); only this tail is available]", size, err)
@@ -76,14 +120,14 @@ func captureTaskOutput(m *Manager, tc *ToolContext, id string) string {
 	path, n, lines, sum, err := spillFromReader(tc.OutputDir, f, size)
 	switch {
 	case err != nil:
-		return preview + fmt.Sprintf("\n\n[Output too large: %d bytes; saving the full output failed (%v); only this tail is available]", size, err)
+		return preview + fmt.Sprintf(spillFailedFmt, size, err)
 	case n < size:
 		return preview + fmt.Sprintf(
-			"\n\n... <persisted-output>[Output too large: %d bytes; only the first %d bytes (the spill limit) were saved to  %s  sha256 %s; the rest was not preserved </persisted-output>",
+			spillTruncatedFmt,
 			size, n, path, sum)
 	default:
 		return preview + fmt.Sprintf(
-			"\n\n... <persisted-output>[Output too large: full %d bytes / %d lines.Full output saved to  %s  sha256 %s </persisted-output>",
+			spillFullFmt,
 			n, lines, path, sum)
 	}
 }

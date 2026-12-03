@@ -3,8 +3,9 @@ package harness
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"path/filepath"
 	"strings"
+
+	"github.com/mkilijanek/Norma/tool"
 )
 
 // Tool results can carry text that imitates the boundary markers. The payload
@@ -54,20 +55,14 @@ func withUntrustedNote(system []string) []string {
 // the output carries.
 const boundaryOverhead = 256
 
-// spillNoticeOverhead covers the fixed spill-notice text, the two decimal numbers and the file name output-<unix>-<seq>.txt.
-const spillNoticeOverhead = 192
-
-// boundaryReserve returns the head budget to hold back when the boundary is on. With an output dir, Capture appends a spill notice carrying an absolute path, so the reserve grows with that path.
+// boundaryReserve returns the head budget to hold back when the boundary is on:
+// the frame plus the text Bash capture adds around its preview (the omission note
+// and, with an output dir, the persisted-output notice carrying an absolute path).
+// tool.CaptureNoticeBound measures that text from the formats capture writes, so
+// the framed result stays within the cap whatever the path length, unless the
+// reserve exceeds half of the cap (boundaryCap never takes more than half).
 func boundaryReserve(dir string) int {
-	reserve := boundaryOverhead
-	if dir != "" {
-		if abs, err := filepath.Abs(dir); err == nil {
-			reserve += spillNoticeOverhead + len(abs)
-		} else {
-			reserve += spillNoticeOverhead + len(dir) + 256
-		}
-	}
-	return reserve
+	return boundaryOverhead + tool.CaptureNoticeBound(dir)
 }
 
 // boundaryCap is the output cap to use when the boundary is on: max less

@@ -333,3 +333,53 @@ func TestStaleSweepRespectsLiveLease(t *testing.T) {
 		t.Error("a released stale session should now be swept")
 	}
 }
+
+// A captured Bash result is the preview (the last MaxOutputChars bytes) plus the
+// omission note and the persisted-output notice. CaptureNoticeBound must cover
+// what is really written for any output-directory length, because a host that
+// frames the result subtracts it from the cap (#81).
+func TestCaptureNoticeBoundCoversRealResult(t *testing.T) {
+	const max = 1000
+	for _, depth := range []int{0, 1, 8, 20} {
+		root := t.TempDir()
+		dir := root
+		for i := 0; i < depth; i++ {
+			dir = filepath.Join(dir, strings.Repeat("d", 11))
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Skipf("path too long for this system: %v", err)
+		}
+		tc := &ToolContext{WorkingDir: t.TempDir(), OutputDir: dir, MaxOutputChars: max}
+		text := runSync(t, tc, bigCmd(40000), time.Minute).Flatten()
+		path, _ := spillOf(t, text)
+		if !strings.HasPrefix(path, dir) {
+			t.Fatalf("spill %q is not under %q", path, dir)
+		}
+		bound := CaptureNoticeBound(dir)
+		extra := len(text) - max
+		if extra > bound {
+			t.Errorf("depth %d: the result is %d bytes over the cap but the bound is %d", depth, extra, bound)
+		}
+		if bound-extra > 150 { // widest digits and the longest variant, by design
+			t.Errorf("depth %d: the bound %d is far looser than the real overhead %d", depth, bound, extra)
+		}
+	}
+	// The longest variant: the spill limit is hit, so the notice says so (and
+	// names two sizes). Its overhead is what sets the bound.
+	old := maxSpillBytes
+	maxSpillBytes = 5000
+	defer func() { maxSpillBytes = old }()
+	qdir := t.TempDir()
+	qtext := runSync(t, &ToolContext{WorkingDir: t.TempDir(), OutputDir: qdir, MaxOutputChars: max}, bigCmd(40000), time.Minute).Flatten()
+	if !strings.Contains(qtext, "only the first 5000 bytes") {
+		t.Fatalf("spill-limit notice expected: %q", qtext[len(qtext)-200:])
+	}
+	if extra, bound := len(qtext)-max, CaptureNoticeBound(qdir); extra > bound || bound-extra > 100 {
+		t.Errorf("spill limit: real overhead %d, bound %d", extra, bound)
+	}
+	// No directory: the omission note alone.
+	text := runSync(t, &ToolContext{WorkingDir: t.TempDir(), MaxOutputChars: max}, bigCmd(40000), time.Minute).Flatten()
+	if extra, bound := len(text)-max, CaptureNoticeBound(""); extra > bound || bound-extra > 20 {
+		t.Errorf("no dir: real overhead %d, bound %d", extra, bound)
+	}
+}
