@@ -48,7 +48,7 @@ func fakeServer(in io.Reader, out io.Writer) {
 		var result any
 		switch method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": "2024-11-05"}
+			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}}
 		case "tools/list":
 			result = map[string]any{"tools": []any{map[string]any{
 				"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"},

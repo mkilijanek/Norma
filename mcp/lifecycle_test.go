@@ -405,7 +405,7 @@ func TestStdioCloseKillsDescendants(t *testing.T) {
 				tail = `trap '' HUP PIPE; while :; do /bin/sleep 1; done`
 			}
 			script := `read l
-echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}'
 read l
 /bin/sleep 300 &
 echo $! > ` + pidFile + `
@@ -445,7 +445,7 @@ func TestStdioStuckServerIsKilledOnBlockedWrite(t *testing.T) {
 	pidFile := filepath.Join(dir, "child.pid")
 	// Answers the handshake, starts a child, then never reads stdin again.
 	script := `read l
-echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}'
 read l
 /bin/sleep 300 &
 echo $! > ` + pidFile + `

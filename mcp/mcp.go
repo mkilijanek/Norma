@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"time"
 
@@ -65,11 +66,20 @@ type rpcRequest struct {
 	Params  any    `json:"params,omitempty"`
 }
 
+// rpcResponse is what a pending call receives: a validated response, or the
+// reason its frame could not be accepted (Err).
 type rpcResponse struct {
+	Result json.RawMessage
+	Error  *rpcError
+	Err    error // the frame addressed to this call was not a valid response
+}
+
+// rpcReply is a response this client sends to a request from the server.
+type rpcReply struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      int             `json:"id"`
-	Result  json.RawMessage `json:"result"`
-	Error   *rpcError       `json:"error"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
 }
 
 type rpcError struct {
@@ -78,6 +88,34 @@ type rpcError struct {
 }
 
 func (e *rpcError) Error() string { return fmt.Sprintf("mcp rpc error %d: %s", e.Code, e.Message) }
+
+// ErrMalformedResponse marks a frame the server addressed to one of our calls
+// that is not a valid JSON-RPC 2.0 response (wrong version, both or neither of
+// result and error, a malformed error object), and an initialize result that
+// lacks what the handshake requires. The call that frame answered fails with it;
+// the connection stays usable.
+var ErrMalformedResponse = errors.New("mcp: malformed response")
+
+// ErrUnsupportedProtocolVersion is returned when the server selects a protocol
+// revision this client does not implement. The connection is closed.
+var ErrUnsupportedProtocolVersion = errors.New("mcp: unsupported protocol version")
+
+// protocolVersions lists, newest first, the revisions this client implements.
+// The first is offered in initialize; the server's choice must be in the list.
+var protocolVersions = []string{"2024-11-05"}
+
+func supportedVersion(v string) bool {
+	for _, s := range protocolVersions {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// maxPendingReplies bounds the replies queued for server-initiated requests; a
+// server that floods requests faster than they can be written loses the excess.
+const maxPendingReplies = 16
 
 // writeTimeout bounds one frame write. A server that stops reading its stdin
 // fills the pipe and would otherwise block the write (and the caller) forever.
@@ -113,6 +151,7 @@ type conn struct {
 	err     error
 	closeCh chan struct{}
 	once    sync.Once
+	replies chan rpcReply // answers to server-initiated requests, written by replyLoop
 }
 
 func newConn(r io.Reader, w io.Writer, abort func()) *conn {
@@ -121,7 +160,9 @@ func newConn(r io.Reader, w io.Writer, abort func()) *conn {
 		wsem:    make(chan struct{}, 1),
 		pending: map[int]chan rpcResponse{},
 		closeCh: make(chan struct{}),
+		replies: make(chan rpcReply, maxPendingReplies),
 	}
+	go c.replyLoop()
 	go c.readLoop(r)
 	return c
 }
@@ -162,26 +203,130 @@ func (c *conn) readLoop(r io.Reader) {
 		if len(line) == 0 {
 			continue
 		}
-		var resp rpcResponse
-		if err := json.Unmarshal(line, &resp); err != nil {
-			continue // notifications / non-response frames are ignored
-		}
-		if resp.ID == 0 {
-			continue
-		}
-		c.mu.Lock()
-		ch := c.pending[resp.ID]
-		delete(c.pending, resp.ID)
-		c.mu.Unlock()
-		if ch != nil {
-			ch <- resp // buffered: never blocks
-		}
+		c.dispatch(line)
 	}
 	cause := sc.Err()
 	if cause == nil {
 		cause = io.EOF
 	}
 	c.fail(cause)
+}
+
+// dispatch classifies one frame before routing it. A frame with a method is a
+// request (with an id) or a notification (without), whatever its id is, so a
+// server request can never complete one of our calls. Only a frame without a
+// method is a response. A line that is not a JSON object cannot be attributed to
+// a call and is ignored, since servers sometimes log to stdout.
+func (c *conn) dispatch(line []byte) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(line, &m) != nil || m == nil {
+		return
+	}
+	id, hasID := m["id"]
+	hasID = hasID && string(id) != "null"
+	if raw, ok := m["method"]; ok {
+		var method string
+		if json.Unmarshal(raw, &method) != nil || method == "" || !hasID {
+			return // a notification, or a request too broken to answer
+		}
+		c.answerRequest(id, method)
+		return
+	}
+	if !hasID {
+		return // a response must carry the id of its request
+	}
+	n, ok := intID(id)
+	if !ok {
+		return // not an id this client issued
+	}
+	c.mu.Lock()
+	ch := c.pending[n]
+	delete(c.pending, n)
+	c.mu.Unlock()
+	if ch != nil {
+		ch <- checkResponse(m) // buffered: never blocks
+	}
+}
+
+// intID parses a JSON number id. A string id is not one of ours.
+func intID(raw json.RawMessage) (int, bool) {
+	if len(raw) == 0 || raw[0] == '"' {
+		return 0, false
+	}
+	n, err := strconv.Atoi(string(raw))
+	return n, err == nil
+}
+
+// checkResponse validates the envelope of a response: JSON-RPC 2.0, exactly one
+// of result and error, and a well-formed error object.
+func checkResponse(m map[string]json.RawMessage) rpcResponse {
+	bad := func(format string, a ...any) rpcResponse {
+		return rpcResponse{Err: fmt.Errorf("%w: %s", ErrMalformedResponse, fmt.Sprintf(format, a...))}
+	}
+	var version string
+	if json.Unmarshal(m["jsonrpc"], &version) != nil || version != "2.0" {
+		return bad(`"jsonrpc" is %s, want "2.0"`, orMissing(m["jsonrpc"]))
+	}
+	result, hasResult := m["result"]
+	errRaw, hasError := m["error"]
+	switch {
+	case hasResult && hasError:
+		return bad("both result and error are present")
+	case !hasResult && !hasError:
+		return bad("neither result nor error is present")
+	case hasResult:
+		return rpcResponse{Result: result}
+	}
+	var e struct {
+		Code    *int    `json:"code"`
+		Message *string `json:"message"`
+	}
+	if json.Unmarshal(errRaw, &e) != nil || e.Code == nil || e.Message == nil {
+		return bad("error must be an object with an integer code and a string message")
+	}
+	return rpcResponse{Error: &rpcError{Code: *e.Code, Message: *e.Message}}
+}
+
+func orMissing(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return "missing"
+	}
+	if len(raw) > 40 {
+		raw = raw[:40]
+	}
+	return string(raw)
+}
+
+// answerRequest queues the reply to a request from the server. This client
+// advertises no server-facing capabilities, so it answers ping and refuses
+// everything else with "method not found" (JSON-RPC requires some response).
+func (c *conn) answerRequest(id json.RawMessage, method string) {
+	reply := rpcReply{JSONRPC: "2.0", ID: append(json.RawMessage(nil), id...)}
+	if method == "ping" {
+		reply.Result = struct{}{}
+	} else {
+		reply.Error = &rpcError{Code: -32601, Message: "method not found"}
+	}
+	select {
+	case c.replies <- reply:
+	default: // flooded: drop rather than block the read loop
+	}
+}
+
+// replyLoop writes the queued replies. It is separate from the read loop so a
+// stuck write never stops responses to our own calls from being delivered; a
+// failed write ends the connection like any other.
+func (c *conn) replyLoop() {
+	for {
+		select {
+		case <-c.closeCh:
+			return
+		case r := <-c.replies:
+			if err := c.send(context.Background(), r); err != nil {
+				return
+			}
+		}
+	}
 }
 
 func (c *conn) notify(ctx context.Context, method string, params any) error {
@@ -227,6 +372,9 @@ func (c *conn) call(ctx context.Context, method string, params any) (json.RawMes
 }
 
 func result(resp rpcResponse) (json.RawMessage, error) {
+	if resp.Err != nil {
+		return nil, resp.Err
+	}
 	if resp.Error != nil {
 		return nil, resp.Error
 	}
@@ -287,7 +435,17 @@ type Client struct {
 	closer    io.Closer
 	closeOnce sync.Once
 	closeErr  error
+
+	version  string // negotiated protocol revision, set by initialize
+	hasTools bool   // the server declared the tools capability
 }
+
+// ProtocolVersion is the protocol revision negotiated with the server.
+func (c *Client) ProtocolVersion() string { return c.version }
+
+// HasTools reports whether the server declared the tools capability. Without it
+// Tools returns an empty list and never sends tools/list.
+func (c *Client) HasTools() bool { return c.hasTools }
 
 type remoteTool struct {
 	Name        string         `json:"name"`
@@ -295,21 +453,40 @@ type remoteTool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// initialize performs the MCP handshake.
+// initialize performs the MCP handshake and checks the server's answer: it must
+// select a revision this client implements (otherwise the connection is
+// refused, as the specification asks) and says whether it offers tools.
 func (c *Client) initialize(ctx context.Context) error {
-	_, err := c.conn.call(ctx, "initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
+	raw, err := c.conn.call(ctx, "initialize", map[string]any{
+		"protocolVersion": protocolVersions[0],
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "norma", "version": "0.2"},
 	})
 	if err != nil {
 		return err
 	}
+	var res struct {
+		ProtocolVersion string                     `json:"protocolVersion"`
+		Capabilities    map[string]json.RawMessage `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || res.ProtocolVersion == "" {
+		return fmt.Errorf("%w: initialize result must be an object with a protocolVersion", ErrMalformedResponse)
+	}
+	if !supportedVersion(res.ProtocolVersion) {
+		return fmt.Errorf("%w: server selected %q, this client implements %v", ErrUnsupportedProtocolVersion, res.ProtocolVersion, protocolVersions)
+	}
+	c.version = res.ProtocolVersion
+	if t, ok := res.Capabilities["tools"]; ok && string(t) != "null" {
+		c.hasTools = true
+	}
 	return c.conn.notify(ctx, "notifications/initialized", map[string]any{})
 }
 
 // Tools lists the server's tools and adapts them to CoreTools.
 func (c *Client) Tools(ctx context.Context) ([]tool.CoreTool, error) {
+	if !c.hasTools {
+		return nil, nil // the server did not declare tools; asking would be a protocol error
+	}
 	raw, err := c.conn.call(ctx, "tools/list", map[string]any{})
 	if err != nil {
 		return nil, err
