@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mkilijanek/Norma/llm"
 	"github.com/mkilijanek/Norma/permission"
 	"github.com/mkilijanek/Norma/tool"
 )
@@ -451,6 +450,10 @@ type remoteTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	// OutputSchema is declared by revisions with structured output; when present,
+	// a result's structuredContent is validated against it. It is not advertised
+	// to the model.
+	OutputSchema map[string]any `json:"outputSchema"`
 }
 
 // initialize performs the MCP handshake and checks the server's answer: it must
@@ -589,29 +592,19 @@ func (c *Client) wrap(rt remoteTool) tool.CoreTool {
 			return permission.AskUser("call MCP tool " + full + "?")
 		},
 		Run: func(ctx context.Context, in json.RawMessage, tc *tool.ToolContext) (tool.Result, error) {
-			var args any
-			if len(in) > 0 {
-				_ = json.Unmarshal(in, &args)
+			// Invalid arguments are refused before anything is sent.
+			args, err := outboundArguments(in)
+			if err != nil {
+				return tool.Errorf("Error: invalid arguments for " + full + ": " + err.Error()), nil
+			}
+			if err := tool.ValidateInput(schema, args); err != nil {
+				return tool.Errorf("Error: invalid arguments for " + full + ": " + err.Error()), nil
 			}
 			raw, err := c.conn.call(ctx, "tools/call", map[string]any{"name": rt.Name, "arguments": args})
 			if err != nil {
 				return tool.Errorf("Error: " + err.Error()), nil
 			}
-			var res struct {
-				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
-				IsError bool `json:"isError"`
-			}
-			if err := json.Unmarshal(raw, &res); err != nil {
-				return tool.Errorf("Error: bad MCP response: " + err.Error()), nil
-			}
-			var text string
-			for _, blk := range res.Content {
-				text += blk.Text
-			}
-			return tool.Result{Content: []llm.ContentBlock{llm.TextBlock(tool.Capture(tc, text))}, IsError: res.IsError}, nil
+			return decodeToolResult(raw, rt.OutputSchema, tc), nil
 		},
 	})
 }
