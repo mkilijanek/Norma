@@ -86,7 +86,10 @@ type StdioOptions struct {
 // With a backend, ctx bounds the handshake and the start itself; the server
 // outlives it until Close. A failed handshake, a failed or stuck write, and Close
 // all end in the backend's Kill, which owns the whole process tree (see
-// tool.StdioProcess).
+// tool.StdioProcess). When the handshake fails, the error also carries an
+// unconfirmed cleanup (errors.Is(err, ErrCleanupUnconfirmed)), since the caller has
+// no Client to Close. A start abandoned because ctx ended is killed in the
+// background and cannot report anything.
 func NewStdioClientWith(ctx context.Context, opts StdioOptions, server, command string, env map[string]string, args ...string) (*Client, error) {
 	if err := validateEnv(server, env); err != nil {
 		return nil, err
@@ -164,27 +167,53 @@ func NewStdioClientWith(ctx context.Context, opts StdioOptions, server, command 
 		closer: closer,
 	}
 	if err := c.handshake(ctx, opts.Era); err != nil {
-		c.Close()
+		// The caller has no Client to Close, so an unconfirmed cleanup is reported here.
+		if cerr := c.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
 		return nil, err
 	}
 	return c, nil
 }
 
+// ErrCleanupUnconfirmed is wrapped by the error Client.Close returns for a
+// backend-started server whose termination could not be confirmed: the backend's
+// Kill failed, or Wait had not returned within the reap deadline. The process (or
+// its container) may still be running; the launcher has to verify and remove it
+// independently.
+var ErrCleanupUnconfirmed = errors.New("mcp: backend cleanup not confirmed")
+
 // remoteCloser shuts down a server started through a backend: close stdin, allow
-// stdioGrace to exit, Kill the tree, and wait up to stdioReap for Wait.
+// stdioGrace to exit, Kill the tree, and wait up to stdioReap for Wait. Its result
+// says whether the backend confirmed the end of the program:
+//   - Kill is idempotent by contract, so an error from it is a failed cleanup and is
+//     reported, whether or not the server had already exited;
+//   - Wait not returning within stdioReap after Kill is "unconfirmed";
+//   - an error returned by Wait is not a failure by itself (a program that was
+//     killed commonly makes Wait report that); it is only attached to the report
+//     when Kill also failed;
+//   - the error from closing stdin is ignored: the server having closed its end
+//     first is the normal case.
+//
+// The total time is bounded by stdioGrace+stdioReap. That Close returns nil means
+// the backend said the program is gone, not that a container was removed: the
+// launcher verifies that itself.
 type remoteCloser struct {
 	proc tool.StdioProcess
 	once sync.Once
 	done chan struct{} // closed when Wait has returned
+	werr error         // Wait's error; valid once done is closed
+	err  error         // the result of Close, set inside once
 }
 
 func newRemoteCloser(p tool.StdioProcess) *remoteCloser {
 	r := &remoteCloser{proc: p, done: make(chan struct{})}
-	go func() { _, _ = p.Wait(); close(r.done) }()
+	go func() { _, r.werr = p.Wait(); close(r.done) }()
 	return r
 }
 
-// Close is idempotent and safe for concurrent use; later calls wait for the first.
+// Close is idempotent and safe for concurrent use; every call returns the result
+// of the first cleanup, after it has finished.
 func (r *remoteCloser) Close() error {
 	r.once.Do(func() {
 		_ = r.proc.Stdin().Close()
@@ -192,13 +221,28 @@ func (r *remoteCloser) Close() error {
 		case <-r.done:
 		case <-time.After(stdioGrace):
 		}
-		_ = r.proc.Kill() // also after a clean exit, so background children do not leak
+		killErr := r.proc.Kill() // also after a clean exit, so background children do not leak
+		exited := false
 		select {
 		case <-r.done:
+			exited = true
 		case <-time.After(stdioReap):
 		}
+		var errs []error
+		if killErr != nil {
+			errs = append(errs, fmt.Errorf("kill failed: %w", killErr))
+			if exited && r.werr != nil {
+				errs = append(errs, fmt.Errorf("wait: %w", r.werr))
+			}
+		}
+		if !exited {
+			errs = append(errs, fmt.Errorf("the backend did not report the end of the program within %s of Kill", stdioReap))
+		}
+		if len(errs) > 0 {
+			r.err = fmt.Errorf("%w: %w", ErrCleanupUnconfirmed, errors.Join(errs...))
+		}
 	})
-	return nil
+	return r.err
 }
 
 // NewStdioClient spawns an MCP server as a subprocess, performs the handshake,

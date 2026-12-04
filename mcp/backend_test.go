@@ -30,6 +30,9 @@ type fakeStdioBackend struct {
 	modern   bool          // serve the 2026-07-28 profile instead of the legacy one
 	dual     bool          // answer both eras
 	seen     []string      // methods the server received, in order (guarded by mu)
+	killErr  error         // Kill returns this (after doing its work unless wedged)
+	wedged   bool          // Kill does not end the program: Wait never returns
+	waitErr  error         // Wait returns this once the program has ended
 }
 
 // Exec-only half of the interface, so it is a valid tool.ExecBackend.
@@ -50,7 +53,7 @@ func (b *fakeStdioBackend) StartStdio(_ context.Context, spec tool.StdioSpec) (t
 	}
 	cr, sw := io.Pipe() // server -> client
 	sr, cw := io.Pipe() // client -> server
-	p := &fakeStdioProc{stdin: cw, stdout: cr, srvIn: sr, srvOut: sw, done: make(chan struct{})}
+	p := &fakeStdioProc{stdin: cw, stdout: cr, srvIn: sr, srvOut: sw, done: make(chan struct{}), killErr: b.killErr, wedged: b.wedged, waitErr: b.waitErr}
 	go func() {
 		if b.dual {
 			fakeDualServer(&gatedReader{r: sr, b: b, stop: p.done}, sw, func(m string) {
@@ -111,20 +114,27 @@ type fakeStdioProc struct {
 	kills  atomic.Int32
 	once   sync.Once
 	done   chan struct{}
+
+	killErr error
+	wedged  bool
+	waitErr error
 }
 
 func (p *fakeStdioProc) Stdin() io.WriteCloser { return p.stdin }
 func (p *fakeStdioProc) Stdout() io.Reader     { return p.stdout }
-func (p *fakeStdioProc) Wait() (int, error)    { <-p.done; return 0, nil }
+func (p *fakeStdioProc) Wait() (int, error)    { <-p.done; return 0, p.waitErr }
 func (p *fakeStdioProc) Kill() error {
 	p.kills.Add(1)
+	if p.wedged {
+		return p.killErr
+	}
 	p.once.Do(func() {
 		p.srvIn.CloseWithError(io.ErrClosedPipe)
 		p.srvOut.Close()
 		p.stdin.CloseWithError(io.ErrClosedPipe)
 		close(p.done)
 	})
-	return nil
+	return p.killErr
 }
 
 // enforcingStdio declares enforcement of the memory limit.
@@ -342,4 +352,115 @@ func (b *fakeStdioBackend) methods() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]string(nil), b.seen...)
+}
+
+// What Close reports for a backend-started server: nil only when the backend
+// confirmed the end of the program.
+func TestRemoteCloseReportsUnconfirmedCleanup(t *testing.T) {
+	shortGrace(t)
+	killBoom := errors.New("daemon unreachable")
+	waitBoom := errors.New("lost the container")
+	for _, tc := range []struct {
+		name    string
+		be      *fakeStdioBackend
+		wantErr bool
+		contain []string
+		absent  []string
+	}{
+		{name: "clean termination", be: &fakeStdioBackend{}},
+		{name: "wait error after a successful kill is not a failure", be: &fakeStdioBackend{waitErr: waitBoom}},
+		{name: "kill failure", be: &fakeStdioBackend{killErr: killBoom}, wantErr: true, contain: []string{"daemon unreachable", "kill failed"}},
+		{name: "kill failure with a wait error reports both", be: &fakeStdioBackend{killErr: killBoom, waitErr: waitBoom}, wantErr: true, contain: []string{"daemon unreachable", "lost the container"}},
+		{name: "unconfirmed termination", be: &fakeStdioBackend{wedged: true}, wantErr: true, contain: []string{"did not report the end", "1s"}, absent: []string{"kill failed"}},
+		{name: "kill failure and unconfirmed", be: &fakeStdioBackend{wedged: true, killErr: killBoom}, wantErr: true, contain: []string{"daemon unreachable", "did not report the end"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewStdioClientWith(context.Background(), StdioOptions{Backend: tc.be}, "srv", "x", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Concurrent and repeated closes all see the same result, and the work is done once.
+			const n = 6
+			errs := make([]error, n)
+			var wg sync.WaitGroup
+			start := time.Now()
+			for i := 0; i < n; i++ {
+				wg.Add(1)
+				go func() { defer wg.Done(); errs[i] = c.Close() }()
+			}
+			wg.Wait()
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("Close took %v: it must stay bounded by grace+reap", d)
+			}
+			for i, e := range errs {
+				if (e != nil) != tc.wantErr || (e != nil && e.Error() != errs[0].Error()) {
+					t.Fatalf("close %d = %v, close 0 = %v, want error=%v", i, e, errs[0], tc.wantErr)
+				}
+			}
+			if again := c.Close(); (again == nil) != (errs[0] == nil) {
+				t.Errorf("a later Close = %v, first = %v", again, errs[0])
+			}
+			if tc.wantErr {
+				if !errors.Is(errs[0], ErrCleanupUnconfirmed) {
+					t.Errorf("the error must wrap ErrCleanupUnconfirmed: %v", errs[0])
+				}
+				for _, s := range tc.contain {
+					if !strings.Contains(errs[0].Error(), s) {
+						t.Errorf("%q missing from %v", s, errs[0])
+					}
+				}
+				for _, s := range tc.absent {
+					if strings.Contains(errs[0].Error(), s) {
+						t.Errorf("%q must not appear in %v", s, errs[0])
+					}
+				}
+			}
+			if k := tc.be.proc(0).kills.Load(); k != 1 {
+				t.Errorf("Kill called %d times, want once", k)
+			}
+		})
+	}
+}
+
+// A wait error that arrives only because the program was killed must not be
+// confused with a failed cleanup, and a server that exits on its own after stdin
+// closes is a clean result too.
+func TestRemoteCloseAlreadyStopped(t *testing.T) {
+	shortGrace(t)
+	be := &fakeStdioBackend{}
+	c, err := NewStdioClientWith(context.Background(), StdioOptions{Backend: be}, "srv", "x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	be.proc(0).Kill() // the program is gone before Close
+	if err := c.Close(); err != nil {
+		t.Fatalf("an already stopped server is a clean close: %v", err)
+	}
+}
+
+// A failed handshake leaves the caller without a Client to Close, so the cleanup
+// result must come back in the error.
+func TestFailedHandshakeReportsUnconfirmedCleanup(t *testing.T) {
+	shortGrace(t)
+	// A legacy server cannot answer server/discover: the modern handshake fails.
+	for name, tc := range map[string]struct {
+		be      *fakeStdioBackend
+		wantErr bool
+	}{
+		"confirmed":   {&fakeStdioBackend{}, false},
+		"unconfirmed": {&fakeStdioBackend{wedged: true}, true},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, err := NewStdioClientWith(ctx, StdioOptions{Era: EraModern, Backend: tc.be}, "srv", "x", nil)
+		cancel()
+		if err == nil {
+			t.Fatalf("%s: the modern handshake against a legacy server must fail", name)
+		}
+		if got := errors.Is(err, ErrCleanupUnconfirmed); got != tc.wantErr {
+			t.Errorf("%s: ErrCleanupUnconfirmed = %v, want %v (%v)", name, got, tc.wantErr, err)
+		}
+		if tc.wantErr && !strings.Contains(err.Error(), "-32601") && !strings.Contains(err.Error(), "method not found") {
+			t.Errorf("%s: the handshake failure must stay in the error: %v", name, err)
+		}
+	}
 }
