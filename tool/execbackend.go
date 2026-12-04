@@ -137,6 +137,9 @@ type StdioSpec struct {
 //     and must unblock a write to Stdin and a read from Stdout that are in
 //     progress; Close, a failed or stuck write and a failed handshake all end up
 //     in Kill.
+//   - mcp.Client.Close reports a Kill error and a Wait that does not return within
+//     the reap deadline after Kill (mcp.ErrCleanupUnconfirmed); return nil from Kill
+//     for a program that has already stopped.
 type StdioProcess interface {
 	Stdin() io.WriteCloser
 	Stdout() io.Reader

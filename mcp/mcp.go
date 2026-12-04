@@ -836,7 +836,12 @@ func (c *Client) wrap(rt remoteTool) tool.CoreTool {
 
 // Close ends the connection and shuts down the transport. Calls still in flight
 // return an error at once. It is safe to call more than once and from several
-// goroutines; the transport is closed exactly once.
+// goroutines; the transport is closed exactly once, and every call returns the
+// same result.
+//
+// For a server started through a backend, the result is nil only when the backend
+// confirmed the end of the program; otherwise the error wraps ErrCleanupUnconfirmed
+// (see there). A local server's Close returns nil.
 func (c *Client) Close() error {
 	if c.conn != nil {
 		c.conn.end(errClosed, false) // the closer below does the (graceful) teardown
