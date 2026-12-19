@@ -161,27 +161,75 @@ func (s *Store) readFile(path string) (Memory, error) {
 // different name (for example "C#" when "C++" is stored, or "foo-bar" when
 // "Foo Bar" is) fails with ErrNameCollision and leaves that memory untouched.
 // A file without a frontmatter name is identified by its base name.
+//
+// Persistence guarantees:
+//   - Within one process, Saves to the same directory (through any Store value
+//     for it) are serialized: the collision check, the record write and the
+//     index rebuild run as one step, so concurrent Saves cannot interleave.
+//   - The record and the index are each replaced atomically (temporary file in
+//     the same directory, fsync, rename, then a best-effort directory fsync). A
+//     failed or interrupted write leaves the previous file intact; readers
+//     (Read, Scan, Index) never see a truncated file and take no lock.
+//   - The record is written before the index, as two separate replacements.
+//     If the index write fails, Save returns the error with the record already
+//     saved; the record files are the source of truth and the index is derived
+//     from them. The next successful Save, or RebuildIndex, repairs it. A
+//     crash mid-write can leave a ".memory-*.tmp" file in the directory; it
+//     is never read as a memory and is safe to delete.
+//   - Files are written with mode 0600 as new inodes: a symbolic link or hard
+//     link at a record's or the index's path is replaced, not written through.
+//   - Between processes there is no lock. A new record is published with a
+//     hard link that fails if the file appeared meanwhile, and the collision
+//     check is then repeated, so another process cannot make Save overwrite a
+//     memory stored under a different name (where the file system lacks hard
+//     links this falls back to rename and that protection is lost). Concurrent
+//     updates of the same memory are last-writer-wins, and two processes
+//     rebuilding the index at the same time can leave an index that misses the
+//     other's newest record until the next rebuild.
 func (s *Store) Save(m Memory) error {
 	canonical, id, err := identify(m.Name)
 	if err != nil {
 		return err
 	}
 	m.Name = canonical
+	data := []byte(renderFrontmatter(m))
+	unlock := s.lock()
+	defer unlock()
 	if err := s.ensure(); err != nil {
 		return err
 	}
 	path := filepath.Join(s.Dir, id+".md")
-	existing, err := s.readFile(path)
-	switch {
-	case err == nil:
-		if existing.Name != canonical {
-			return fmt.Errorf("%w: %q maps to %s.md, which holds memory %q; save under that exact name to update it, or choose a distinct name",
-				ErrNameCollision, canonical, id, existing.Name)
+	for attempt := 0; ; attempt++ {
+		existing, err := s.readFile(path)
+		exists := err == nil
+		switch {
+		case exists:
+			if existing.Name != canonical {
+				return fmt.Errorf("%w: %q maps to %s.md, which holds memory %q; save under that exact name to update it, or choose a distinct name",
+					ErrNameCollision, canonical, id, existing.Name)
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			return err
 		}
-	case !errors.Is(err, fs.ErrNotExist):
-		return err
+		err = writeAtomic(path, data, !exists)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) || attempt > 0 {
+			return err
+		}
+		// Another process created the file after the check: check again.
 	}
-	if err := os.WriteFile(path, []byte(renderFrontmatter(m)), 0o600); err != nil {
+	return s.rebuildIndex()
+}
+
+// RebuildIndex rewrites MEMORY.md from the memory files on disk. Save already
+// does this; call it to repair an index left stale by a failed Save or by
+// another process writing to the same directory.
+func (s *Store) RebuildIndex() error {
+	unlock := s.lock()
+	defer unlock()
+	if err := s.ensure(); err != nil {
 		return err
 	}
 	return s.rebuildIndex()
@@ -196,12 +244,21 @@ func (s *Store) Index() string {
 	return s.buildIndex()
 }
 
+// rebuildIndex replaces the index; the caller holds the directory lock.
 func (s *Store) rebuildIndex() error {
-	return os.WriteFile(filepath.Join(s.Dir, indexFile), []byte(s.buildIndex()), 0o600)
+	mems, err := s.Scan()
+	if err != nil {
+		return err
+	}
+	return writeAtomic(filepath.Join(s.Dir, indexFile), []byte(renderIndex(mems)), false)
 }
 
 func (s *Store) buildIndex() string {
 	mems, _ := s.Scan()
+	return renderIndex(mems)
+}
+
+func renderIndex(mems []Memory) string {
 	var b strings.Builder
 	b.WriteString("# Memory\n\n")
 	if len(mems) == 0 {
