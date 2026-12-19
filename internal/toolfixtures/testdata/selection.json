@@ -1,0 +1,16 @@
+[
+  {"name": "convert feet", "prompt": "How many metres is 3 feet?", "want_tool": "convert_length",
+   "call": {"tool": "convert_length", "input": {"value": 3, "from": "ft", "to": "m"}}, "want": "ok"},
+  {"name": "forecast", "prompt": "What will the weather be in Oslo for the next 2 days?", "want_tool": "get_forecast",
+   "call": {"tool": "get_forecast", "input": {"city": "Oslo", "days": 2}}, "want": "ok"},
+  {"name": "order status", "prompt": "Has order ORD-1042 shipped?", "want_tool": "find_order",
+   "call": {"tool": "find_order", "input": {"order_id": "ORD-1042"}}, "want": "ok"},
+  {"name": "weather tool picked for a unit question", "prompt": "Convert 12 inches to feet.", "want_tool": "convert_length",
+   "call": {"tool": "get_forecast", "input": {"city": "inches", "days": 1}}, "want": "wrong_tool"},
+  {"name": "invented tool", "prompt": "Has order ORD-7 shipped?", "want_tool": "find_order",
+   "call": {"tool": "get_order_status", "input": {"id": "ORD-7"}}, "want": "unknown_tool"},
+  {"name": "invented argument name", "prompt": "Has order ORD-7 shipped?", "want_tool": "find_order",
+   "call": {"tool": "find_order", "input": {"id": "ORD-7"}}, "want": "invalid_input"},
+  {"name": "days as a string", "prompt": "Weather in Rome for 3 days?", "want_tool": "get_forecast",
+   "call": {"tool": "get_forecast", "input": {"city": "Rome", "days": "3"}}, "want": "invalid_input"}
+]

@@ -81,7 +81,13 @@ func validateValue(schema map[string]any, v any, path string) error {
 	return nil
 }
 
+// toStrings reads a "required" list. A schema decoded from JSON holds []any;
+// one written as a Go literal may hold []string, which serializes to the same
+// JSON and must be enforced the same way.
 func toStrings(v any) []string {
+	if ss, ok := v.([]string); ok {
+		return ss
+	}
 	arr, ok := v.([]any)
 	if !ok {
 		return nil
