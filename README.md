@@ -16,7 +16,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 |---|---|
 | `llm` | Vendor-neutral message model (`Message`/`ContentBlock`/`StreamEvent`) + `Provider` interface. `NewProvider(Config{Format})` builds an **Anthropic** or **OpenAI** adapter; both stream and support tool calls, normalized to one event type. |
 | `llm/llamaserver` | Opt-in, experimental (NCE-006) `llm.Provider` for an external, host-managed llama.cpp `llama-server`, with honest capability and identity reports and slot-file checkpoints. Pure Go, no dependency. See [llama.cpp server adapter](#llamacpp-server-adapter-opt-in-experimental). |
-| `llm/llamaserver/hostplan` | Opt-in, experimental host-side planning for that server (NCE-007+): a RAM/VRAM budget accountant with a typed over-budget error and a KV cache size formula. It never launches processes or touches devices, and its numbers come from declared inputs. See [llama.cpp host planning](#llamacpp-host-planning-opt-in-experimental). |
+| `llm/llamaserver/hostplan` | Opt-in, experimental host-side planning for that server (NCE-007+): a RAM/VRAM budget accountant with a typed over-budget error, a KV cache size formula, and a trace-driven MoE expert cache simulator with per-block expert placement flags. It never launches processes or touches devices, and its numbers come from declared inputs. See [llama.cpp host planning](#llamacpp-host-planning-opt-in-experimental). |
 | `tool` | `CoreTool` contract, fail-closed `Build` factory, `Registry`, a lightweight JSON-Schema validator, and the core tools: **Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash** (default set) plus opt-in **WebFetch** / **WebSearch** (network, permission-gated), **TodoWrite** (stateful planning), **AskUserQuestion** (structured mid-task questions), background-task tools (**TaskOutput/TaskStop/TaskList/Monitor**), and **deferred tools** — schemas withheld from the model to save context, discovered on demand via `SearchExtraTools` and invoked through `ExecuteExtraTool`. |
 | `permission` | The safety boundary: `allow`/`deny`/`ask` decisions, six `PermissionMode`s, allow/deny rules with deny-priority, and the four-stage `Evaluate` pipeline. |
 | `harness` | The loop: `Query` streams `Event`s (`iter.Seq2`), schedules tools (parallel for read-only, serial for mutating), pairs every `tool_use` with a `tool_result` (synthetic on deny/abort), enforces termination reasons, and threads cancellation. `QueryDeps` injects side effects for testing. |
@@ -407,6 +407,15 @@ concurrent use.
   - The budget never shrinks a request, changes a precision or moves memory to another device. `Reservation.Release` returns the bytes, and `Budget.Usage` reports each device.
 - **KV cache size.** `hostplan.KVCacheBytes(shape, context, k, v)` is the standard-attention formula: layers × cells × KV heads × head size × the GGML size of each `--cache-type-k`/`--cache-type-v` type (`f32`, `f16`, `bf16`, `q8_0`, `q4_0`, `q4_1`, `q5_0`, `q5_1`, `iq4_nl`). It does not cover sliding-window, MLA or recurrent state, server padding, or compute buffers.
   - `hostplan.MaxContext(avail, shape, k, v)` returns the largest context that fits with exactly those types. Picking a smaller precision is left to the host.
+- **MoE expert cache simulation (NCE-008).** `hostplan.Simulate(trace, SimConfig{Policy, Capacity, ExpertBytes, Static})` replays a router trace (`ExpertTrace`: per token and MoE layer, the selected experts and weights) against a bounded expert cache.
+  - Policies are `lru`, `lfu` and `static`. Static uses a declared resident set, or by default the trace's own most-used experts, as a hindsight baseline.
+  - It reports accesses, hits, misses, evictions, the peak resident count (never above `Capacity`), `HitRate()`, and `LoadedBytes` (misses × declared expert size, a derived number).
+  - It never modifies the trace or changes which experts a token uses: a miss is a load, never a substitution.
+  - `hostplan.SyntheticTrace` generates reproducible test traces (seeded PCG, uniform or Zipf popularity per layer). Hit rates on them describe the generator, not a model.
+- **Expert placement flags.** llama-server keeps all experts of a block in shared tensors, so it places experts per block, not per expert. A per-expert cache would need backend internals (ADR 0002 option (b)).
+  - `hostplan.PlanExpertOffload(MoEModel{...}, gpuFree)` returns the smallest `--n-cpu-moe N` whose GPU-resident expert tensors fit the declared VRAM left for experts. A dense model returns `hostplan.ErrNotMoE` and is planned as dense.
+  - `hostplan.ExpertOverrideArgs(blocks, "CPU")` emits one `--override-tensor 'blk\.(…)\.ffn_(up|down|gate)_exps=CPU'` for other block sets.
+  - The flag and tensor names follow the llama.cpp documentation and are not checked against a pinned build. Nothing is launched.
 
 ## Streaming size limits
 
