@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,7 @@ import (
 // A pending background-task completion is drained into the conversation and the
 // loop takes one extra turn so the model can react to it.
 func TestTaskNotificationInjected(t *testing.T) {
-	mgr, err := tool.NewManager("harness-notify-test")
+	mgr, err := tool.NewManager(fmt.Sprintf("harness-notify-test-%d", os.Getpid()))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
