@@ -49,8 +49,15 @@ type Registry struct {
 	// are returned). Its return string is appended to the tool output — hosts use it
 	// to reveal + unlock the skill's MCPs (e.g. append a deferred-tools name block
 	// and add those tools to the session unlock set). Side effects (unlocking) run
-	// here too.
+	// here too. It never fires from Search, SearchTool or the listing.
 	OnInvoke func(Skill) string
+	// BoundedListing, when true, makes the Skill tool's available-skills listing a
+	// hard cap: once the listing budget is reached the remaining skills are
+	// omitted (with a count) instead of degrading to an unbounded name-only list.
+	// Omitted skills stay invocable by exact name; register SearchTool so the
+	// model can discover them by keyword. The default (false) keeps the legacy
+	// listing. Set it before calling Tool, which captures it.
+	BoundedListing bool
 }
 
 // NewRegistry builds a registry from skills.
@@ -94,11 +101,14 @@ func (r *Registry) List() []Skill {
 const (
 	maxSkillListingChars = 8000
 	maxSkillDescChars    = 500
+	// listingOmittedReserve keeps room for the BoundedListing "N more" trailer.
+	listingOmittedReserve = 160
 )
 
 // name returns that skill's instructions for the agent to follow.
 func (r *Registry) Tool() tool.CoreTool {
 	avail := r.listing()
+	bounded := r.BoundedListing
 	return tool.Build(tool.Spec{
 		Name:        "Skill",
 		Description: "Invokes a named skill — a reusable procedure — and returns its step-by-step instructions for you to follow. Use a skill when the task matches one of the available skills below.",
@@ -126,6 +136,9 @@ func (r *Registry) Tool() tool.CoreTool {
 			}
 			s, ok := r.Get(in.Name)
 			if !ok {
+				if bounded {
+					return tool.Errorf(fmt.Sprintf("Error: unknown skill %q. Use the %s tool to find skills by keyword, then invoke one by its exact name.", in.Name, searchToolName)), nil
+				}
 				return tool.Errorf(fmt.Sprintf("Error: unknown skill %q. Available: %s", in.Name, strings.Join(r.names(), ", "))), nil
 			}
 			instructions := s.Instructions
@@ -177,12 +190,14 @@ func (r *Registry) names() []string {
 
 // listing renders the available-skills block ("- name: description" per skill),
 // clipping long descriptions and degrading to name-only once maxSkillListingChars
-// is reached. Skills are never dropped — the model must be able to invoke each.
+// is reached. Skills are never dropped — the model must be able to invoke each —
+// unless BoundedListing is set: then the listing stops at the budget and ends
+// with a count of the omitted skills, which remain invocable by exact name.
 func (r *Registry) listing() string {
 	var b strings.Builder
 	used := 0
 	namesOnly := false
-	for _, s := range r.List() {
+	for i, s := range r.List() {
 		// Description is the primary discovery field per the agentskills.io spec;
 		// it should already describe "what + when to use". Fall back to WhenToUse
 		// only for legacy skills that haven't been updated yet.
@@ -194,7 +209,14 @@ func (r *Registry) listing() string {
 			desc = desc[:maxSkillDescChars] + "…"
 		}
 		line := "\n- " + s.Name
-		if !namesOnly {
+		if r.BoundedListing {
+			full := line + ": " + desc
+			if used+len(full) > maxSkillListingChars-listingOmittedReserve {
+				fmt.Fprintf(&b, "\n- … %d more skill(s) not listed; find them with the %s tool and invoke one by its exact name.", len(r.order)-i, searchToolName)
+				break
+			}
+			line = full
+		} else if !namesOnly {
 			full := line + ": " + desc
 			if used+len(full) > maxSkillListingChars {
 				namesOnly = true // this and all following skills go name-only
@@ -269,30 +291,48 @@ type frontmatter struct {
 // still loads, so a bad header never drops the whole skill.
 func parse(s string) Skill {
 	var sk Skill
-	body := s
-	if strings.HasPrefix(s, "---") {
-		rest := strings.TrimLeft(strings.TrimPrefix(s, "---"), "\r\n")
-		if i := strings.Index(rest, "\n---"); i >= 0 {
-			head := rest[:i]
-			body = strings.TrimLeft(rest[i+len("\n---"):], "-\r\n")
-			var fm frontmatter
-			if err := yaml.Unmarshal([]byte(head), &fm); err == nil {
-				sk.Name = fm.Name
-				sk.Description = fm.Description
-				sk.License = fm.License
-				sk.Compatibility = fm.Compatibility
-				sk.WhenToUse = fm.WhenToUse
-				if sk.WhenToUse == "" {
-					sk.WhenToUse = fm.WhenToUseUS
-				}
-				sk.MCPs = fm.MCPs
-				if sk.MCPs == nil {
-					sk.MCPs = fm.MCP
-				}
-			}
+	head, body, ok := splitFrontmatter(s)
+	if ok {
+		var fm frontmatter
+		if err := yaml.Unmarshal([]byte(head), &fm); err == nil {
+			sk = fm.skill()
 		}
 	}
 	sk.Instructions = strings.TrimSpace(body)
+	return sk
+}
+
+// splitFrontmatter splits a SKILL.md into its YAML head and Markdown body. ok is
+// false when the file has no complete "---" delimited frontmatter, in which case
+// body is the whole input.
+func splitFrontmatter(s string) (head, body string, ok bool) {
+	if !strings.HasPrefix(s, "---") {
+		return "", s, false
+	}
+	rest := strings.TrimLeft(strings.TrimPrefix(s, "---"), "\r\n")
+	i := strings.Index(rest, "\n---")
+	if i < 0 {
+		return "", s, false
+	}
+	return rest[:i], strings.TrimLeft(rest[i+len("\n---"):], "-\r\n"), true
+}
+
+// skill maps decoded frontmatter onto a Skill (Instructions and Dir unset).
+func (fm frontmatter) skill() Skill {
+	sk := Skill{
+		Name:          fm.Name,
+		Description:   fm.Description,
+		License:       fm.License,
+		Compatibility: fm.Compatibility,
+		WhenToUse:     fm.WhenToUse,
+		MCPs:          fm.MCPs,
+	}
+	if sk.WhenToUse == "" {
+		sk.WhenToUse = fm.WhenToUseUS
+	}
+	if sk.MCPs == nil {
+		sk.MCPs = fm.MCP
+	}
 	return sk
 }
 
