@@ -41,6 +41,10 @@ type Memory struct {
 // Store is a memory directory.
 type Store struct {
 	Dir string
+	// Retrieval selects how Relevant (and so RecallMemory and auto-injection)
+	// ranks memories. The zero value, RetrievalKeyword, is the original
+	// keyword scorer; RetrievalLexical opts into LexicalSearch (BM25).
+	Retrieval Retrieval
 }
 
 // NewStore roots a store at dir (created on first write).
