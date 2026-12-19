@@ -585,3 +585,40 @@ prompts or the final model text (a failed `FileEquals` quotes up to 200 bytes
 of the file). `go test ./eval` includes scripted cases for tool
 selection, malformed tool input, a denied write, a successful write and a false
 claim of success.
+
+### Eval environment manifest and aggregation
+
+Set `Runner.Manifest` to record how a report was measured. Start from
+`CaptureEnvironment()` (Go version, OS, architecture, and the binary's embedded
+VCS revision when present), then fill in `Provider` and `Model` (opaque
+identifiers), `Limits` (`LimitsFromQuery(in)` copies turn, duration, token,
+concurrency, tool-output and tool-result limits and tool names from a `harness.QueryInput`;
+`ContextWindowTokens` is declared by the caller), declared backend `Resources`
+and `FixtureVersion`. The runner copies a normalized form into
+`Report.Manifest` and sets `trials` and `trial_timeout_ms`. The manifest is
+versioned separately by `ManifestVersion` (currently `1`).
+
+The manifest never reads environment variables and never holds prompts or
+credentials. URL userinfo, query strings and fragments are removed from
+`Provider` and `Model`. Resource values whose name looks like a credential
+(`key`, `token`, `secret`, `password`, `auth`, ...) become `[redacted]`.
+Resources are recorded as declared: Norma does not verify that a backend
+enforced them. Unknown fields are omitted rather than guessed.
+
+Each `TrialError` also carries a `class`. The classes are `timeout` (the
+`Runner.TrialTimeout` deadline), `canceled`, `oom` (the error wraps
+`eval.ErrOutOfMemory` or `ENOMEM`; error text is never pattern-matched),
+`setup`, `fixture`, `agent_error` (the agent or model errored), `grader`
+and `cleanup`. A loop that stops on its own `MaxTurns` or `MaxDuration` budget
+is graded as the agent's outcome, not counted as an infrastructure error.
+
+`Summarize(report)` returns deterministic counts, with failures (agent) kept
+apart from errors (infrastructure, counted by class), plus terminal-reason
+counts and nearest-rank median and p95 of `elapsed_ms` and input+output tokens.
+Statistics only use samples that exist: trials without usage, or with usage
+that is all zero (none reported), are skipped, and with no samples the median
+and p95 are `null`. `Summary` shares `FormatVersion` with `Report`.
+`Compatible(a, b)` lists the manifest fields that differ (every field except
+`commit`). A missing manifest is always incompatible. `Compare(base,
+candidate)` compares tasks present in both reports, and only when the manifests
+are compatible; otherwise it returns just the differences.
