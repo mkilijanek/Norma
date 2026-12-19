@@ -22,6 +22,7 @@ import (
 	"github.com/mkilijanek/Norma/memory"
 	"github.com/mkilijanek/Norma/permission"
 	"github.com/mkilijanek/Norma/plan"
+	"github.com/mkilijanek/Norma/segment"
 	"github.com/mkilijanek/Norma/skill"
 	"github.com/mkilijanek/Norma/tool"
 	"github.com/mkilijanek/Norma/transcript"
@@ -110,6 +111,12 @@ type Options struct {
 	// A Compactor that also implements harness.ContextView builds the request
 	// message array itself, replacing llm.MessagesForAPI.
 	Compactor harness.Compactor
+
+	// Segmenter, when non-nil, observes every model request of the session and
+	// reports its stable segments and exact-prefix invalidation against the
+	// previous request (see package segment). Observation only: requests are
+	// unchanged. Nil = off.
+	Segmenter *segment.Segmenter
 
 	// OnWarn, when set, receives configuration warnings raised while building the
 	// session — misconfigurations the SDK works around rather than rejecting. The
@@ -797,6 +804,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		CanUseTool:              s.opts.CanUseTool,
 		Hooks:                   s.opts.Hooks,
 		Compactor:               s.compactor,
+		Segmenter:               s.opts.Segmenter,
 		TokenBudget:             s.opts.TokenBudget,
 		EscalateMaxTokens:       s.opts.EscalateMaxTokens,
 		NonStreaming:            s.opts.NonStreaming,
