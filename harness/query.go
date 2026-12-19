@@ -51,6 +51,15 @@ type QueryInput struct {
 	// per-tool output budget (head size; 0 = default 30000). See tool.Capture.
 	ToolOutputDir      string
 	MaxToolOutputChars int
+	// MaxToolResultBytes, when > 0, bounds each tool result as a whole: all its
+	// content blocks together, text and non-text (counted by JSON size), the
+	// omission marker and the untrusted frames included, stay within this many
+	// bytes. Whole blocks are kept in order while they fit; then a plain text
+	// block keeps its head, and the rest (non-text blocks and already-captured
+	// text whole) is dropped and named in one trailing marker block. The
+	// per-block cap is lowered so that one block alone normally fits. Values
+	// below 4096 are raised to 4096. 0 (default) = no aggregate bound.
+	MaxToolResultBytes int
 	// UntrustedOutputBoundary, when set, frames every text tool result as
 	// untrusted data between nonce-tagged markers, holds back a fixed reserve
 	// from the output cap for the framing, and appends one fixed note to System

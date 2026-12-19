@@ -72,6 +72,12 @@ func alreadyCaptured(s string) bool {
 	return strings.Contains(s, "<persisted-output>") || strings.Contains(s, "characters truncated]")
 }
 
+// IsCaptured reports whether s carries a marker Capture leaves behind (a spill
+// pointer or a truncation notice), i.e. whether cutting it could separate the
+// bounded text from the note that says where the rest went. Hosts that bound
+// output further use it to keep such text whole.
+func IsCaptured(s string) bool { return alreadyCaptured(s) }
+
 // CaptureOnce is Capture with an idempotency guard: output a tool already ran
 // through Capture (so it carries a spill pointer or truncation notice) is
 // returned unchanged. This lets a single post-tool net cap every tool's output

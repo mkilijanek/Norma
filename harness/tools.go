@@ -54,7 +54,9 @@ func (l *loop) execOne(toolCtx context.Context, use llm.ContentBlock, emitProgre
 	// (the failure mode that motivated this net). CaptureOnce is idempotent:
 	// output a tool already spilled/truncated carries a marker and is left
 	// untouched, so this never double-truncates or double-spills.
-	res = capOutput(tc, res, l.in.UntrustedOutputBoundary)
+	// With MaxToolResultBytes set, the whole result (every content block, the
+	// omission marker and the frames included) is then held to that budget.
+	res = capOutputWithin(tc, res, l.in.UntrustedOutputBoundary, effectiveResultBudget(l.in.MaxToolResultBytes))
 
 	if l.in.Hooks != nil {
 		raw, _ := json.Marshal(res.Flatten())
@@ -87,6 +89,12 @@ func (l *loop) toolContext(toolUseID string, emitProgress func(tool.ProgressInfo
 	// (tools that Capture themselves see the same reduced cap).
 	if l.in.UntrustedOutputBoundary {
 		tc.MaxOutputChars = boundaryCap(tool.MaxOutput(tc), boundaryReserve(l.in.ToolOutputDir))
+	}
+	// Under an aggregate budget one block alone must fit it after capture, so a
+	// single huge block is spilled or truncated by the capture (pointer kept), not
+	// dropped by the aggregate pass.
+	if budget := effectiveResultBudget(l.in.MaxToolResultBytes); budget > 0 {
+		tc.MaxOutputChars = min(tool.MaxOutput(tc), resultBudgetCap(budget, l.in.UntrustedOutputBoundary, l.in.ToolOutputDir))
 	}
 	return tc
 }
@@ -238,10 +246,26 @@ func (l *loop) dispatcher(toolUseID string, emitProgress func(tool.ProgressInfo)
 // blow past the context budget. When boundary is set, each text block is then
 // framed as untrusted data (see wrapUntrusted) under one fresh nonce per call.
 func capOutput(tc *tool.ToolContext, res tool.Result, boundary bool) tool.Result {
+	return capOutputWithin(tc, res, boundary, 0)
+}
+
+// capOutputWithin is capOutput with an aggregate budget (0 = none): after the
+// per-block cap and before framing, the content is fitted to budget bytes in
+// total (see fitContent), the frames each text block will get included. Only
+// Content is bounded: the ID, IsError and Extra are left as they are, and
+// nothing is written to disk (capture already did any spilling).
+func capOutputWithin(tc *tool.ToolContext, res tool.Result, boundary bool, budget int) tool.Result {
 	for i, b := range res.Content {
 		if b.Type == llm.BlockText {
 			res.Content[i].Text = tool.CaptureOnce(tc, b.Text)
 		}
+	}
+	if budget > 0 {
+		overhead := 0
+		if boundary {
+			overhead = frameOverhead
+		}
+		res.Content, _ = fitContent(res.Content, budget, overhead)
 	}
 	if !boundary {
 		return res

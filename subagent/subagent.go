@@ -58,11 +58,12 @@ type Config struct {
 	// file under the parent session (whose id is read from the context). Subagent
 	// tokens are recorded there, separate from the parent's totals.
 	Transcript *transcript.Store
-	// ToolOutputDir, MaxToolOutputChars and UntrustedOutputBoundary are passed
-	// to the subagent's loop unchanged (see harness.QueryInput), so its tool
+	// ToolOutputDir, MaxToolOutputChars, MaxToolResultBytes and
+	// UntrustedOutputBoundary are passed to the subagent's loop unchanged (see harness.QueryInput), so its tool
 	// output is spilled, capped and framed the same way as the parent's.
 	ToolOutputDir           string
 	MaxToolOutputChars      int
+	MaxToolResultBytes      int
 	UntrustedOutputBoundary bool
 	// OnOutcome, when non-nil, receives the structured Outcome of every child
 	// run, including runs started by the model through the Agent tool, whose
@@ -172,6 +173,7 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 		AgentID:                 agentType,
 		ToolOutputDir:           cfg.ToolOutputDir,
 		MaxToolOutputChars:      cfg.MaxToolOutputChars,
+		MaxToolResultBytes:      cfg.MaxToolResultBytes,
 		UntrustedOutputBoundary: cfg.UntrustedOutputBoundary,
 		PermissionMode:          childMode(cfg, def),
 		Allowed:                 cfg.Allowed,

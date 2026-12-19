@@ -47,11 +47,12 @@ type Config struct {
 	Exec                tool.ExecBackend // the parent's execution backend, applied to every worker
 	RequireResources    bool             // the parent's required resource enforcement, applied to every worker
 	Hooks               harness.HookRunner
-	// ToolOutputDir, MaxToolOutputChars and UntrustedOutputBoundary are passed
-	// to every worker unchanged (see subagent.Config), so worker tool output is
+	// ToolOutputDir, MaxToolOutputChars, MaxToolResultBytes and
+	// UntrustedOutputBoundary are passed to every worker unchanged (see subagent.Config), so worker tool output is
 	// spilled, capped and framed the same way as the coordinator's.
 	ToolOutputDir           string
 	MaxToolOutputChars      int
+	MaxToolResultBytes      int
 	UntrustedOutputBoundary bool
 	// OnOutcome, when non-nil, receives the structured outcome of every worker
 	// run, both RunParallel's and those the coordinator model starts through
@@ -92,6 +93,7 @@ func (c *Config) subagentConfig() subagent.Config {
 
 		ToolOutputDir:           c.ToolOutputDir,
 		MaxToolOutputChars:      c.MaxToolOutputChars,
+		MaxToolResultBytes:      c.MaxToolResultBytes,
 		UntrustedOutputBoundary: c.UntrustedOutputBoundary,
 		OnOutcome:               c.OnOutcome,
 		Agents: map[string]subagent.Definition{

@@ -227,6 +227,10 @@ type Options struct {
 	// size fed to the model (0 = default 30000).
 	ToolOutputDir      string
 	MaxToolOutputChars int
+	// MaxToolResultBytes, when > 0, bounds each tool result as a whole across
+	// all its content blocks (see harness.QueryInput.MaxToolResultBytes).
+	// 0 (default) = no aggregate bound.
+	MaxToolResultBytes int
 
 	// UntrustedOutputBoundary, when true, frames every text tool result as
 	// untrusted data between nonce-tagged markers before it enters the context,
@@ -675,6 +679,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		Todos:                   s.opts.Todos,
 		ToolOutputDir:           s.opts.ToolOutputDir,
 		MaxToolOutputChars:      s.opts.MaxToolOutputChars,
+		MaxToolResultBytes:      s.opts.MaxToolResultBytes,
 		UntrustedOutputBoundary: s.opts.UntrustedOutputBoundary,
 		Tasks:                   s.tasks,
 		BashEnv:                 s.opts.BashEnv,
