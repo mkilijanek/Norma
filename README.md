@@ -29,6 +29,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 | `skill` | Named, reusable instruction packages loaded from `SKILL.md` files (YAML frontmatter — `name`/`description`/`license`/`compatibility`/`mcps` — plus a Markdown body). A `Skill` tool injects a chosen skill's procedure on demand as standing guidance that survives compaction, and can unlock a skill's declared MCP tools on invocation. |
 | `coordinator` | Coordinator mode: a top-level agent that decomposes work and delegates to isolated `worker` subagents — LLM-driven (Agent tool + system segment) or programmatic (`RunParallel` fan-out). |
 | `eval` | Offline agent evaluation: `Task` (input, setup, agent, grader), a `Runner` that runs repeated trials in fresh fixture directories, outcome graders that check files and tool calls rather than the final text, a `ScriptedProvider` that replays fixed model turns, and a versioned JSON `Report`. See [Agent evaluation](#agent-evaluation). |
+| `repair` | Opt-in, host-controlled bounded generate–verify–repair loop: a caller-supplied `Generator` (e.g. `QueryGenerator` over `harness.Query`) and a deterministic `Verifier`, an explicit `MaxAttempts`, clipped feedback passed as data, and explicit outcomes (`verified`, `needs_repair`, `exhausted`, `infrastructure_error`, `canceled`). Optionally records progress in a `taskledger.Store`. See [Verify and repair loop](#verify-and-repair-loop). |
 | `agentcore` | The public entry point: a stateful `Session` whose `Prompt` streams the loop, plus a one-shot `Run`. Aggregates everything above, and optionally persists an append-only JSONL transcript so a session can be resumed (`Session.Resume`). Each transcript record is capped at `transcript.MaxRecordBytes` (64 MiB) on both write and read; an oversized record is rejected (`transcript.ErrRecordTooLarge`) without touching earlier data. An interrupted final record (crash or full disk mid-append) is dropped on load and truncated from the file before the next append, the preceding history is kept, and after `Session.Resume` it is reported by `Session.ResumeRecovery()`; a malformed record anywhere else fails with `transcript.ErrCorruptRecord`. A tool call in the resumed history with no recorded result (a crash after the tool ran but before its result was persisted, or a result record lost mid-history) is kept and paired with a synthetic error result stating its outcome is UNKNOWN; nothing is executed or retried, Resume does not write the synthetic results to the transcript, and the affected call IDs and tool names (never arguments) are reported by `Session.ResumeUnresolvedToolCalls()`. |
 
 ## Quick start
@@ -764,3 +765,52 @@ and p95 are `null`. `Summary` shares `FormatVersion` with `Report`.
 `commit`). A missing manifest is always incompatible. `Compare(base,
 candidate)` compares tasks present in both reports, and only when the manifests
 are compatible; otherwise it returns just the differences.
+
+## Verify and repair loop
+
+Package `repair` (opt-in) runs an agent, checks the result with a host
+verifier, and asks for a repair when the check fails, a bounded number of
+times. Nothing in `harness.Query`, hooks or `agentcore` changes; the package
+only calls what the host gives it.
+
+A `Loop` has a `Generate` function (one agent run per attempt; `QueryGenerator`
+adapts `harness.Query`, and any function returning a `*harness.Terminal`, such
+as one wrapping an `agentcore.Session`, works), a `Verify` function, and a
+required `MaxAttempts` (1 to `repair.MaxAttemptsLimit`, 100; there is no
+default). `Loop.Step` runs one attempt and returns `verified`, `needs_repair`,
+`infrastructure_error` or `canceled`; `Loop.Run` repeats steps and returns
+`verified`, `exhausted` (every attempt rejected), `infrastructure_error` or
+`canceled`, with a bounded record of each attempt (status, terminal reason,
+turns, usage, clipped feedback or error, evidence).
+
+- Only the verifier decides success. The model's final text, a claim of being
+  done, or the terminal reason never passes an attempt, and a `Verdict` that
+  passes without evidence, or with evidence breaking the `taskledger` rules
+  (at most 32 single-line references of at most 1024 bytes), is an
+  infrastructure error (`ErrNoEvidence`, `ErrInvalidEvidence`) whether or not
+  a ledger is used.
+  `FromAssertions` turns `eval` assertions (`FileEquals`, `ToolNotUsed`,
+  `Check`, ...) into a verdict.
+- Rejection feedback is clipped to `MaxFeedbackBytes` (default 4096, on a rune
+  boundary) and only the latest feedback is passed to the next attempt as
+  `Attempt.Feedback`. The host decides how it enters the prompt;
+  `FeedbackText` frames it as delimited data. The generator receives nothing
+  else from the verifier, so fixtures and expected outputs the verifier reads
+  stay hidden unless the host writes them into the feedback.
+- There are no implicit retries. A generator or verifier error, a panic, a
+  terminal with `Err` set (model error, cancellation) or a ledger error ends
+  the run at once with `infrastructure_error` (`canceled` when the context is
+  done); the attempt is not re-run and no tool call is replayed. A run ended by
+  its own budget (`max_turns`, `timeout`) has no `Err` and is verified as
+  usual.
+- With `Loop.Ledger` and `Loop.TaskID`, the task is marked `running` before
+  each attempt, gets an opaque `repair:attempt-N:needs_repair` evidence
+  reference on a rejection, is marked `verified` through
+  `taskledger.Store.Verify` (with the verifier's evidence) on a pass, and
+  `blocked` when the attempts are exhausted. A task that is already verified
+  returns `verified` without calling the generator.
+
+`go test ./repair` runs offline with `eval.ScriptedProvider`: fail-then-pass,
+never-pass (a model that keeps claiming success), cancellation,
+infrastructure failures, a hidden verifier fixture and the ledger
+transitions.
