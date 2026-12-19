@@ -31,6 +31,9 @@ type fake struct {
 	slotCalls  []slotCall
 	auth       []string
 	chat       http.HandlerFunc // optional override
+	// slotHook, when set, runs for every slot action before the answer is
+	// written (e.g. to block until the client gives up).
+	slotHook func(r *http.Request, action string)
 }
 
 type slotCall struct {
@@ -84,8 +87,11 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		action := r.URL.Query().Get("action")
 		f.mu.Lock()
 		f.slotCalls = append(f.slotCalls, slotCall{id, action, in.Filename})
-		status, body := f.slotStatus[action], f.slotBody[action]
+		status, body, hook := f.slotStatus[action], f.slotBody[action], f.slotHook
 		f.mu.Unlock()
+		if hook != nil {
+			hook(r, action)
+		}
 		if status == 0 {
 			status = 200
 		}

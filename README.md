@@ -16,6 +16,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 |---|---|
 | `llm` | Vendor-neutral message model (`Message`/`ContentBlock`/`StreamEvent`) + `Provider` interface. `NewProvider(Config{Format})` builds an **Anthropic** or **OpenAI** adapter; both stream and support tool calls, normalized to one event type. |
 | `llm/llamaserver` | Opt-in, experimental (NCE-006) `llm.Provider` for an external, host-managed llama.cpp `llama-server`, with honest capability and identity reports and slot-file checkpoints. Pure Go, no dependency. See [llama.cpp server adapter](#llamacpp-server-adapter-opt-in-experimental). |
+| `llm/llamaserver/hostplan` | Opt-in, experimental host-side planning for that server (NCE-007+): a RAM/VRAM budget accountant with a typed over-budget error and a KV cache size formula. It never launches processes or touches devices, and its numbers come from declared inputs. See [llama.cpp host planning](#llamacpp-host-planning-opt-in-experimental). |
 | `tool` | `CoreTool` contract, fail-closed `Build` factory, `Registry`, a lightweight JSON-Schema validator, and the core tools: **Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash** (default set) plus opt-in **WebFetch** / **WebSearch** (network, permission-gated), **TodoWrite** (stateful planning), **AskUserQuestion** (structured mid-task questions), background-task tools (**TaskOutput/TaskStop/TaskList/Monitor**), and **deferred tools** — schemas withheld from the model to save context, discovered on demand via `SearchExtraTools` and invoked through `ExecuteExtraTool`. |
 | `permission` | The safety boundary: `allow`/`deny`/`ask` decisions, six `PermissionMode`s, allow/deny rules with deny-priority, and the four-stage `Evaluate` pipeline. |
 | `harness` | The loop: `Query` streams `Event`s (`iter.Seq2`), schedules tools (parallel for read-only, serial for mutating), pairs every `tool_use` with a `tool_result` (synthetic on deny/abort), enforces termination reasons, and threads cancellation. `QueryDeps` injects side effects for testing. |
@@ -329,8 +330,19 @@ driver:
   - At most `Config.MaxCheckpoints` files (default 8) exist per provider. A file name is reused once no handle refers to it.
   - Release cannot delete files: they stay in the server's `--slot-save-path`, which the host cleans up.
   - Correctness never depends on a slot: llama-server reuses only the token prefix it can match, so a slot another request overwrote costs a full prefill.
+  - State size (NCE-007): when a save response reports `n_saved` (tokens) and `n_written` (bytes), the adapter keeps them per file. A save of 0 tokens issues no handle. A restore whose reported `n_restored` differs from the saved count is treated as a failed restore, so the complete request goes out unpinned. Counts the server omits are accepted as unknown. `Provider.CheckpointUsage()` returns the live handles, the files in use and the sum of the server-reported tokens and bytes. These are the server's numbers, not a measurement by Norma.
   - Identity is read once, in `New`. Create a new `Provider` after restarting the server or changing its model; a slot file saved under other weights of the same shape would otherwise be restorable.
 - **Not verified yet:** the endpoint shapes follow the llama.cpp server documentation but have not been checked against a pinned build. No real model has been run, there is no token/logit comparison, and there are no GPU runs. The adapter stays experimental until NCE-011 measures it.
+
+### llama.cpp host planning (opt-in, experimental)
+
+`llm/llamaserver/hostplan` helps the host plan the `llama-server` it runs. It is pure Go and stdlib only. It never launches, signals or execs a process, never loads a model, and never touches a device. Every number it returns comes from inputs the host declares. Nothing in it has been measured on real hardware or checked against a pinned llama.cpp build.
+
+- **Memory budget (NCE-007).** `hostplan.NewBudget(devices...)` takes RAM and VRAM pools (`Device{ID, Kind, Capacity, Workspace}`). Each GPU is its own device, so VRAM is never pooled. `Workspace` is held back for compute buffers and is never handed out.
+  - `Budget.Reserve(requests...)` grants every request or none. If a device's total does not fit, it returns `*hostplan.OverBudgetError` (`errors.Is(err, hostplan.ErrOverBudget)`) naming the device, the purpose, the bytes requested and the bytes free.
+  - The budget never shrinks a request, changes a precision or moves memory to another device. `Reservation.Release` returns the bytes, and `Budget.Usage` reports each device.
+- **KV cache size.** `hostplan.KVCacheBytes(shape, context, k, v)` is the standard-attention formula: layers × cells × KV heads × head size × the GGML size of each `--cache-type-k`/`--cache-type-v` type (`f32`, `f16`, `bf16`, `q8_0`, `q4_0`, `q4_1`, `q5_0`, `q5_1`, `iq4_nl`). It does not cover sliding-window, MLA or recurrent state, server padding, or compute buffers.
+  - `hostplan.MaxContext(avail, shape, k, v)` returns the largest context that fits with exactly those types. Picking a smaller precision is left to the host.
 
 ## Streaming size limits
 

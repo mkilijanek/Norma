@@ -108,6 +108,9 @@ type Provider struct {
 type slotFile struct {
 	name string
 	refs int // live handles plus in-flight restores
+	// saved is what the server reported for the last save to this file
+	// (n_saved tokens, n_written bytes); zero fields mean not reported.
+	saved slotAck
 }
 
 type handle struct {
@@ -276,7 +279,7 @@ func (p *Provider) pin(ctx context.Context) (context.Context, func()) {
 		return ctx, nop
 	}
 	p.files[h.file].refs++ // keep the file from being reused during restore
-	name := p.files[h.file].name
+	name, saved := p.files[h.file].name, p.files[h.file].saved
 	p.mu.Unlock()
 	unref := func() { p.mu.Lock(); p.files[h.file].refs--; p.mu.Unlock() }
 
@@ -287,7 +290,10 @@ func (p *Provider) pin(ctx context.Context) (context.Context, func()) {
 		unref()
 		return ctx, nop
 	}
-	err = p.slotAction(ctx, slot, "restore", name)
+	ack, err := p.slotAction(ctx, slot, "restore", name)
+	if err == nil {
+		err = checkRestored(saved, ack)
+	}
 	unref()
 	if err != nil {
 		p.slots <- slot
@@ -383,17 +389,23 @@ func (p *Provider) CreateCheckpoint(ctx context.Context, r llm.CheckpointRequest
 	if _, _, _, err := p.prefill.Complete(context.WithValue(ctx, slotKey{}, slot), req); err != nil {
 		return llm.Checkpoint{}, fmt.Errorf("llamaserver: checkpoint prefill: %w", err)
 	}
-	if err := p.slotAction(ctx, slot, "save", name); err != nil {
+	ack, err := p.slotAction(ctx, slot, "save", name)
+	if err != nil {
 		if errors.Is(err, errNotImplemented) {
 			p.setState(llm.CapabilityNo)
 			return llm.Checkpoint{}, fmt.Errorf("%w: %v", llm.ErrCheckpointUnsupported, err)
 		}
 		return llm.Checkpoint{}, err
 	}
+	if ack.hasTokens && ack.tokens == 0 {
+		// The slot held no prompt state: nothing to restore later.
+		return llm.Checkpoint{}, errors.New("llamaserver: slot save: server saved 0 tokens")
+	}
 	p.setState(llm.CapabilityYes)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.files[file].saved = ack
 	cp := p.newHandle(file, r.Prefix, r.Messages)
 	ok = true // the reservation becomes the handle's reference
 	return cp, nil
@@ -477,33 +489,105 @@ func (p *Provider) ReleaseCheckpoint(ctx context.Context, cp llm.Checkpoint) err
 // errNotImplemented marks a 501 answer to a slot action.
 var errNotImplemented = errors.New("not implemented by server")
 
-// slotAction runs POST /slots/{slot}?action={action} with the given file name.
-func (p *Provider) slotAction(ctx context.Context, slot int, action, filename string) error {
+// slotAck is the state size a slot save or restore response reported:
+// n_saved / n_restored tokens and n_written / n_read bytes. A count the
+// server did not report (or reported malformed) has its has* flag false.
+type slotAck struct {
+	tokens, bytes       int64
+	hasTokens, hasBytes bool
+}
+
+// checkRestored fails when the server reported restoring a different number
+// of tokens than it reported saving to the same file.
+func checkRestored(saved, restored slotAck) error {
+	if saved.hasTokens && restored.hasTokens && saved.tokens != restored.tokens {
+		return fmt.Errorf("llamaserver: slot restore: %d tokens restored, %d saved", restored.tokens, saved.tokens)
+	}
+	return nil
+}
+
+// slotAction runs POST /slots/{slot}?action={action} with the given file name
+// and returns the state size the server reported, if any.
+func (p *Provider) slotAction(ctx context.Context, slot int, action, filename string) (slotAck, error) {
+	var out slotAck
 	body, _ := json.Marshal(map[string]string{"filename": filename})
 	u := p.base + "/slots/" + strconv.Itoa(slot) + "?action=" + action
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return out, err
 	}
 	req.Header.Set("content-type", "application/json")
 	raw, status, err := p.do(req)
 	if err != nil {
-		return fmt.Errorf("llamaserver: slot %s: %w", action, err)
+		return out, fmt.Errorf("llamaserver: slot %s: %w", action, err)
 	}
 	switch {
 	case status == http.StatusNotImplemented:
-		return fmt.Errorf("llamaserver: slot %s: %w: %s", action, errNotImplemented, errText(raw))
+		return out, fmt.Errorf("llamaserver: slot %s: %w: %s", action, errNotImplemented, errText(raw))
 	case status != http.StatusOK:
-		return fmt.Errorf("llamaserver: slot %s: status %d: %s", action, status, errText(raw))
+		return out, fmt.Errorf("llamaserver: slot %s: status %d: %s", action, status, errText(raw))
 	}
 	var ack map[string]json.RawMessage
 	if json.Unmarshal(raw, &ack) != nil {
-		return fmt.Errorf("llamaserver: slot %s: malformed response", action)
+		return out, fmt.Errorf("llamaserver: slot %s: malformed response", action)
 	}
 	if _, bad := ack["error"]; bad {
-		return fmt.Errorf("llamaserver: slot %s: %s", action, errText(raw))
+		return out, fmt.Errorf("llamaserver: slot %s: %s", action, errText(raw))
 	}
-	return nil
+	tokKey, byteKey := "n_saved", "n_written"
+	if action == "restore" {
+		tokKey, byteKey = "n_restored", "n_read"
+	}
+	out.tokens, out.hasTokens = count(ack[tokKey])
+	out.bytes, out.hasBytes = count(ack[byteKey])
+	return out, nil
+}
+
+// count parses a non-negative integer count; anything else is unreported.
+func count(raw json.RawMessage) (int64, bool) {
+	var n int64
+	if raw == nil || json.Unmarshal(raw, &n) != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// CheckpointUsage reports the slot files a Provider currently refers to, with
+// the state size llama-server reported when it saved them. The sizes are the
+// server's own numbers (n_saved, n_written), read leniently and not verified
+// against a pinned build; Norma does not measure them.
+type CheckpointUsage struct {
+	// Handles is the number of live checkpoint handles (forks included).
+	Handles int
+	// Files is the number of slot files referred to by a handle or an
+	// in-flight restore.
+	Files int
+	// Tokens and Bytes add up the server-reported n_saved and n_written of
+	// those files. Files whose save response lacked either count are left
+	// out of both sums and counted in Unreported.
+	Tokens, Bytes int64
+	Unreported    int
+}
+
+// CheckpointUsage returns a snapshot of the slot files in use. It is zero when
+// Config.SlotCheckpoints is off.
+func (p *Provider) CheckpointUsage() CheckpointUsage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u := CheckpointUsage{Handles: len(p.live)}
+	for _, f := range p.files {
+		if f.refs == 0 {
+			continue
+		}
+		u.Files++
+		if !f.saved.hasTokens || !f.saved.hasBytes {
+			u.Unreported++
+			continue
+		}
+		u.Tokens += f.saved.tokens
+		u.Bytes += f.saved.bytes
+	}
+	return u
 }
 
 // do sends req and reads at most maxMetaBytes of the response.
