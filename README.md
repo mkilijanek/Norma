@@ -201,6 +201,16 @@ lift the network guard for every backend.
   `CompletionRequest.CacheBreakpoints`. On Anthropic it marks extra system-prefix
   cache endpoints (at most 4) and has no effect unless `DynamicBoundary` is set.
 
+## Streaming size limits
+
+Streaming (SSE) responses are bounded per line (`llm.Config.MaxStreamLineBytes`,
+default 16 MiB) and per event, all data lines joined (`MaxStreamEventBytes`,
+default 32 MiB); 0 or a negative value selects the default. A stream that goes
+over either limit fails with an error matching `errors.Is(err, llm.ErrSSETooLarge)`
+and is not retried. When a stream fails, the harness drops the whole assistant
+turn: a tool call whose arguments were still streaming is neither reported nor
+run.
+
 ## NOA summaries and skill arguments
 
 - NOA summary messages carry their data as JSON under a header the SDK owns;

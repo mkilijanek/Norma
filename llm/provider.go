@@ -127,6 +127,14 @@ type Config struct {
 	// themselves ("max_tokens" / "max_output_tokens").
 	MaxTokensField string
 
+	// MaxStreamLineBytes bounds one line of a streaming (SSE) response and
+	// MaxStreamEventBytes one event's joined data lines. 0 or negative selects
+	// the defaults (16 MiB and 32 MiB); there is no unbounded setting. A stream
+	// that exceeds either fails with an error wrapping ErrSSETooLarge and is
+	// not retried. Non-streaming bodies have their own fixed cap.
+	MaxStreamLineBytes  int
+	MaxStreamEventBytes int
+
 	limiter *rateLimiter // built from RateLimit by NewProvider; shared via the provider
 }
 
