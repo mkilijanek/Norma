@@ -11,6 +11,7 @@ import (
 
 	"github.com/mkilijanek/Norma/llm"
 	"github.com/mkilijanek/Norma/permission"
+	"github.com/mkilijanek/Norma/segment"
 	"github.com/mkilijanek/Norma/tool"
 )
 
@@ -116,6 +117,15 @@ type QueryInput struct {
 	// EscalateMaxTokens, when true, first retries a max_tokens truncation with a
 	// raised output cap (64k) before falling back to resume-recovery.
 	EscalateMaxTokens bool
+
+	// Segmenter, when non-nil, splits every model request into stable,
+	// content-addressed segments and diffs it against the previous request
+	// (exact-prefix invalidation; see package segment). It observes the final
+	// CompletionRequest after every provider-neutral transformation (boundary
+	// slice, tool pairing, SystemReminder, tool filtering) and never changes
+	// it, so requests are byte-identical with or without it. Hold one per
+	// session. Nil = off (default).
+	Segmenter *segment.Segmenter
 
 	// Settlement, when non-nil with a Prompt, runs a bounded wrap-up phase the
 	// moment a budget (MaxTurns/MaxDuration) is hit: it injects Prompt as a user
@@ -804,6 +814,20 @@ func (l *loop) requestMessages() []llm.Message {
 	return llm.MessagesForAPI(l.messages)
 }
 
+// observeSegments hands the built request to the opt-in Segmenter with the
+// hints the request alone does not carry: where the SystemReminder sits and,
+// on the default (non-ContextView) path after a compaction boundary, which
+// message opens the post-boundary working set. A ContextView projects the
+// history itself, so no summary hint is given for it.
+func (l *loop) observeSegments(req llm.CompletionRequest) {
+	if l.in.Segmenter == nil {
+		return
+	}
+	_, view := l.in.Compactor.(ContextView)
+	summary := !view && llm.LastBoundaryIndex(l.messages) >= 0
+	l.in.Segmenter.Observe(req, l.in.SystemReminder != "", summary)
+}
+
 func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exec *streamExec, stopReason string, err error, consumerStopped, aborted bool) {
 	l.maybeInjectTodoReminder()
 	msgs := l.requestMessages()
@@ -819,6 +843,7 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 		MaxTokens:        l.maxTokens(),
 		Temperature:      l.in.Temperature,
 	}
+	l.observeSegments(req)
 	if l.in.NonStreaming {
 		return l.completeAndExecute(req)
 	}

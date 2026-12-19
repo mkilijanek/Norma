@@ -18,6 +18,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 | `tool` | `CoreTool` contract, fail-closed `Build` factory, `Registry`, a lightweight JSON-Schema validator, and the core tools: **Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash** (default set) plus opt-in **WebFetch** / **WebSearch** (network, permission-gated), **TodoWrite** (stateful planning), **AskUserQuestion** (structured mid-task questions), background-task tools (**TaskOutput/TaskStop/TaskList/Monitor**), and **deferred tools** — schemas withheld from the model to save context, discovered on demand via `SearchExtraTools` and invoked through `ExecuteExtraTool`. |
 | `permission` | The safety boundary: `allow`/`deny`/`ask` decisions, six `PermissionMode`s, allow/deny rules with deny-priority, and the four-stage `Evaluate` pipeline. |
 | `harness` | The loop: `Query` streams `Event`s (`iter.Seq2`), schedules tools (parallel for read-only, serial for mutating), pairs every `tool_use` with a `tool_result` (synthetic on deny/abort), enforces termination reasons, and threads cancellation. `QueryDeps` injects side effects for testing. |
+| `segment` | Opt-in, observation-only context segmentation (NCE-002): splits each final `CompletionRequest` into stable, SHA-256-chained segments (header, tools, system cache regions, messages with atomic tool groups) and reports exact-prefix invalidation between successive requests. |
 | `compaction` | Context-window management: Snip / MicroCompact / Context Collapse / AutoCompact, a circuit breaker, reactive recovery from prompt-too-long, and non-destructive `compact_boundary` summaries. Invoked skills are re-injected verbatim after each boundary so their instructions survive summarization. |
 | `hook` | Eight lifecycle hooks (PreToolUse, PostToolUse, Stop, …) as Go callbacks that can block, rewrite input, inject context, or gate the Stop transition. |
 | `subagent` | An `Agent` tool that delegates to isolated child agents reusing the same loop, with a recursion-depth guard. |
@@ -200,6 +201,30 @@ lift the network guard for every backend.
 - `Options.SystemCacheBreakpoints` flows to `QueryInput.CacheBreakpoints` and
   `CompletionRequest.CacheBreakpoints`. On Anthropic it marks extra system-prefix
   cache endpoints (at most 4) and has no effect unless `DynamicBoundary` is set.
+
+## Context segmentation (opt-in)
+
+Set `agentcore.Options.Segmenter` (or `harness.QueryInput.Segmenter`) to a
+`*segment.Segmenter`, one per session, to observe how each model request
+splits into segments and how much of the previous request's exact prefix it
+keeps. It is off by default and never changes a request.
+
+- Segments run header (`Thinking`, `DynamicBoundary`, `CacheBreakpoints`,
+  optional `Segmenter.Identity`), then all tool schemas, then the system
+  prompt cut at each cache breakpoint and at `DynamicBoundary`, then the
+  messages. A tool_use message and every message up to its last tool_result
+  form one segment; a compaction summary and the `SystemReminder` start their
+  own.
+- Each segment has a `Digest` of its own bytes and a `Prefix` hash chained
+  over every segment before it. `segment.Diff` reuses only the segments whose
+  `Prefix` matches; everything after the first change is invalidated, even
+  when its own bytes are unchanged. Kinds and equal digests are hints, never
+  reuse.
+- A tool schema change invalidates everything. The `SystemReminder` is
+  message 0 and rebuilt on every `Prompt`, so a changed reminder invalidates
+  every message segment.
+- `Segmenter.OnSegment` receives each segmentation and its invalidation;
+  `Segmenter.Last` returns the latest one.
 
 ## Streaming size limits
 
