@@ -15,6 +15,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 | Package | Responsibility |
 |---|---|
 | `llm` | Vendor-neutral message model (`Message`/`ContentBlock`/`StreamEvent`) + `Provider` interface. `NewProvider(Config{Format})` builds an **Anthropic** or **OpenAI** adapter; both stream and support tool calls, normalized to one event type. |
+| `llm/llamaserver` | Opt-in, experimental (NCE-006) `llm.Provider` for an external, host-managed llama.cpp `llama-server`, with honest capability and identity reports and slot-file checkpoints. Pure Go, no dependency. See [llama.cpp server adapter](#llamacpp-server-adapter-opt-in-experimental). |
 | `tool` | `CoreTool` contract, fail-closed `Build` factory, `Registry`, a lightweight JSON-Schema validator, and the core tools: **Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash** (default set) plus opt-in **WebFetch** / **WebSearch** (network, permission-gated), **TodoWrite** (stateful planning), **AskUserQuestion** (structured mid-task questions), background-task tools (**TaskOutput/TaskStop/TaskList/Monitor**), and **deferred tools** — schemas withheld from the model to save context, discovered on demand via `SearchExtraTools` and invoked through `ExecuteExtraTool`. |
 | `permission` | The safety boundary: `allow`/`deny`/`ask` decisions, six `PermissionMode`s, allow/deny rules with deny-priority, and the four-stage `Evaluate` pipeline. |
 | `harness` | The loop: `Query` streams `Event`s (`iter.Seq2`), schedules tools (parallel for read-only, serial for mutating), pairs every `tool_use` with a `tool_result` (synthetic on deny/abort), enforces termination reasons, and threads cancellation. `QueryDeps` injects side effects for testing. |
@@ -271,6 +272,28 @@ Set `agentcore.Options.Checkpoints` (or `harness.QueryInput.Checkpoints`) to
 - `OnEvent` reports each step, with the handle only and never content.
 
 It is off by default, and with it off, requests are byte-identical.
+
+## llama.cpp server adapter (opt-in, experimental)
+
+`llamaserver.New(ctx, llamaserver.Config{BaseURL: "http://127.0.0.1:8080"})` connects to a `llama-server` that the host built from a pinned llama.cpp release and started with the GGUF file of its choice. [ADR 0002](docs/adr/0002-native-ggml-backend-isolation.md) explains why this is an external process rather than cgo bindings. The package is pure Go, adds no dependency, and a program that never imports it is unchanged.
+
+- **Nothing is downloaded or launched.** There is no model-path field. `BaseURL` must be an explicit `http(s)` URL, and neither the URL nor the key is read from the environment. `OPENAI_API_KEY` is never sent; `Config.APIKey` is sent only when set. `Config.Model` must be a model the server lists in `GET /v1/models`. If it is empty, the server must list exactly one.
+- **Generation** goes through the built-in OpenAI-compatible adapter, which is reached at `BaseURL + "/v1"`. It uses the same SSE parser, the same `MaxStreamLineBytes`/`MaxStreamEventBytes` caps and the same retry rules. Cancellation is the request context. Tool calls work as far as the server's chat template supports them (`--jinja`). Metadata and slot responses are capped at 1 MiB.
+- **Identity** (`llm.IdentityReporter`) is `Adapter: "llama-server"` plus the served model id and the `sha256:` of the server's `chat_template`. `Config.Revision` should be the GGUF file's digest, because the server does not report one. The tokenizer is identified only when both `Revision` and the server's `build_info` are known. Otherwise it stays unknown, the identity is incomplete, and checkpoints cannot validate.
+- **Capabilities** (`llm.CapabilityReporter`):
+  - `Checkpoints` and `CheckpointFork` are `no` unless `Config.SlotCheckpoints` is set. Once it is set they are `unknown` until the first slot save succeeds (`yes`) or the server answers `501` (`no`: start it with `--slot-save-path`).
+  - `CacheBreakpoints` is `no`.
+  - The usage counters are `unknown`.
+- **Checkpoints** (`llm.Checkpointer`) use llama-server slot save/restore:
+  - Create prefills the covered prefix into a slot and saves it to a file named `norma-<random>-<n>.bin`. The prefill is an extra request (`max_tokens: 1`) whose usage is not reported; with `segment.Checkpoints` that is one per turn.
+  - Restore only validates the handle.
+  - A `Stream`/`Complete` whose context carries the handle (`llm.WithCheckpoint`) restores the file into a free slot and pins the request to it (`id_slot`, `cache_prompt`). Any slot failure sends the same complete request unpinned.
+  - Fork is a second handle to the same file.
+  - At most `Config.MaxCheckpoints` files (default 8) exist per provider. A file name is reused once no handle refers to it.
+  - Release cannot delete files: they stay in the server's `--slot-save-path`, which the host cleans up.
+  - Correctness never depends on a slot: llama-server reuses only the token prefix it can match, so a slot another request overwrote costs a full prefill.
+  - Identity is read once, in `New`. Create a new `Provider` after restarting the server or changing its model; a slot file saved under other weights of the same shape would otherwise be restorable.
+- **Not verified yet:** the endpoint shapes follow the llama.cpp server documentation but have not been checked against a pinned build. No real model has been run, there is no token/logit comparison, and there are no GPU runs. The adapter stays experimental until NCE-011 measures it.
 
 ## Streaming size limits
 
