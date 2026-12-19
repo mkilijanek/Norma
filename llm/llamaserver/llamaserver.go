@@ -249,17 +249,31 @@ func (p *Provider) Capabilities() llm.Capabilities {
 // provider (llm.WithCheckpoint), its slot file is restored into a free slot
 // and the request is pinned to that slot; on any slot failure the request is
 // sent unpinned. The request itself is always complete.
+//
+// A stream that ends without a finish reason fails with ErrIncompleteStream
+// instead of completing: llama-server ends every finished generation with
+// one, so its absence means the server stopped early (for example after a
+// device failure it reported as an SSE error frame). The built-in
+// OpenAI-compatible parser would otherwise report such a stream as complete.
 func (p *Provider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
 		ctx, done := p.pin(ctx)
 		defer done()
 		for ev, err := range p.gen.Stream(ctx, req) {
+			if err == nil && ev.Type == llm.SEMessageDelta && ev.StopReason == "" {
+				yield(llm.StreamEvent{}, ErrIncompleteStream)
+				return
+			}
 			if !yield(ev, err) {
 				return
 			}
 		}
 	}
 }
+
+// ErrIncompleteStream reports a generation stream that ended without a finish
+// reason. Content already streamed is partial.
+var ErrIncompleteStream = errors.New("llamaserver: stream ended without a finish reason (server error or dropped stream)")
 
 // Complete implements llm.Provider, with the same checkpoint handling as
 // Stream.
