@@ -18,7 +18,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 | `tool` | `CoreTool` contract, fail-closed `Build` factory, `Registry`, a lightweight JSON-Schema validator, and the core tools: **Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash** (default set) plus opt-in **WebFetch** / **WebSearch** (network, permission-gated), **TodoWrite** (stateful planning), **AskUserQuestion** (structured mid-task questions), background-task tools (**TaskOutput/TaskStop/TaskList/Monitor**), and **deferred tools** — schemas withheld from the model to save context, discovered on demand via `SearchExtraTools` and invoked through `ExecuteExtraTool`. |
 | `permission` | The safety boundary: `allow`/`deny`/`ask` decisions, six `PermissionMode`s, allow/deny rules with deny-priority, and the four-stage `Evaluate` pipeline. |
 | `harness` | The loop: `Query` streams `Event`s (`iter.Seq2`), schedules tools (parallel for read-only, serial for mutating), pairs every `tool_use` with a `tool_result` (synthetic on deny/abort), enforces termination reasons, and threads cancellation. `QueryDeps` injects side effects for testing. |
-| `segment` | Opt-in, observation-only context segmentation (NCE-002): splits each final `CompletionRequest` into stable, SHA-256-chained segments (header, tools, system cache regions, messages with atomic tool groups) and reports exact-prefix invalidation between successive requests. |
+| `segment` | Opt-in, observation-only context segmentation (NCE-002): splits each final `CompletionRequest` into stable, SHA-256-chained segments (header, tools, system cache regions, messages with atomic tool groups) and reports exact-prefix invalidation between successive requests. `Checkpoints` (NCE-003) drives a provider's optional `llm.Checkpointer` lifecycle on those prefixes. |
 | `compaction` | Context-window management: Snip / MicroCompact / Context Collapse / AutoCompact, a circuit breaker, reactive recovery from prompt-too-long, and non-destructive `compact_boundary` summaries. Invoked skills are re-injected verbatim after each boundary so their instructions survive summarization. |
 | `hook` | Eight lifecycle hooks (PreToolUse, PostToolUse, Stop, …) as Go callbacks that can block, rewrite input, inject context, or gate the Stop transition. |
 | `subagent` | An `Agent` tool that delegates to isolated child agents reusing the same loop, with a recursion-depth guard. |
@@ -226,6 +226,50 @@ keeps. It is off by default and never changes a request.
   every message segment.
 - `Segmenter.OnSegment` receives each segmentation and its invalidation;
   `Segmenter.Last` returns the latest one.
+
+## Provider capabilities and checkpoints (opt-in)
+
+`llm.Provider` keeps its two methods. Further abilities are optional
+interfaces, discovered by type assertion:
+
+- `llm.CapabilityReporter` reports `llm.Capabilities` (checkpoints, checkpoint
+  fork, cache breakpoints, cache read/write counters, `Usage.ContextTokens`) as
+  `yes`, `no` or `unknown`. `llm.CapabilitiesOf(p)` returns the report verbatim,
+  or all-`unknown` when there is none. Nothing is inferred. The built-in
+  adapters do not report yet, so they are `unknown`.
+- `llm.IdentityReporter` reports the `llm.ModelIdentity` being served: adapter,
+  model, revision, tokenizer and chat template. An empty field means unknown.
+  Exact reuse requires `Complete()` (all fields except `Revision`). Hosts can set
+  `Segmenter.Identity = id.Key()` so that an identity change invalidates every
+  segment.
+- `llm.Checkpointer` defines the whole checkpoint lifecycle: `CreateCheckpoint`,
+  `RestoreCheckpoint`, `ForkCheckpoint` and `ReleaseCheckpoint`.
+  - An `llm.Checkpoint` is an opaque handle owned by the backend. It carries the
+    identity and the exact-prefix key it was created for.
+  - A restored handle reaches `Stream`/`Complete` through `llm.WithCheckpoint`
+    on the call's context, so sessions that share a provider never see each
+    other's state.
+  - The request is always sent complete. A backend may skip only work it can
+    prove identical.
+  - Failures wrap `llm.ErrCheckpointUnsupported` or `llm.ErrCheckpointStale`.
+
+Set `agentcore.Options.Checkpoints` (or `harness.QueryInput.Checkpoints`) to
+`segment.NewCheckpoints(provider)`, one per session, to drive the lifecycle:
+
+- After each successful response it checkpoints the request just served, cut
+  at its last segment and so never inside a tool group.
+- Before the next request it restores that checkpoint, but only if the new
+  request extends the exact same segment prefix under the same complete
+  identity.
+- It holds at most one checkpoint at a time. `Session.Close` (or
+  `Checkpoints.Close`) releases it.
+- Unsupported, stale (prefix or identity changed, evicted), cancelled or failed
+  steps drop the handle. The request then goes out in full exactly once, with
+  no retry, and no tool runs again.
+- Permission decisions, hook outcomes and tool results are never cached.
+- `OnEvent` reports each step, with the handle only and never content.
+
+It is off by default, and with it off, requests are byte-identical.
 
 ## Streaming size limits
 

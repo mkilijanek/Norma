@@ -6,6 +6,10 @@
 // Compactor, and keeps no package-level state. A harness host opts in by
 // setting harness.QueryInput.Segmenter; with it unset nothing here runs.
 //
+// Checkpoints (NCE-003, opt-in through harness.QueryInput.Checkpoints) uses
+// these exact prefixes to drive a provider's optional llm.Checkpointer
+// lifecycle. It too leaves every request unchanged.
+//
 // # Segment order
 //
 // Segments are laid out in the order a prompt cache sees the request bytes
