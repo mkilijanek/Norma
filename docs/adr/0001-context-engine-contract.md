@@ -167,8 +167,8 @@ server could support. Anything not verified against the adapter code is marked
 | Thinking replay | thinking or redacted_thinking with signature, only when thinking is enabled | `reasoning_content` echoed when in thinking mode | dropped | as `openai` | host-defined |
 | Provider-scoped opaque state | thinking signatures, redacted data | Gemini `thought_signature` on tool calls | none (`store:false`) | none | host-defined |
 | Server-side conversation state | no | no | no (`store:false`) | no | host-defined |
-| Checkpoint create/restore/fork | no | no | no | no (not exposed by the adapter; server KV reuse, if any, is opaque) | not defined yet (NCE-003) |
-| Tokenizer or template identity | no | no | no | no | not defined yet (NCE-003) |
+| Checkpoint create/restore/fork | no | no | no | no (not exposed by the adapter; server KV reuse, if any, is opaque) | optional `llm.Checkpointer`, reported via `llm.CapabilityReporter` (`llm.CapabilitiesOf`); used by the harness through `segment.Checkpoints`, bounded per session by `segment.Cache` (NCE-004) |
+| Tokenizer or template identity | no | no | no | no | optional `llm.IdentityReporter` (`llm.ModelIdentity`, `llm.IdentityOf`) |
 | Retry re-sends full prefix | pre-stream only | pre-stream, plus empty-response retry | pre-stream only | as `openai` | host-defined |
 
 ### 5. Native backend stays out of the default build

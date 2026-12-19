@@ -78,8 +78,15 @@ func (e *streamExec) canStartLocked(safe bool) bool {
 }
 
 // processQueue starts every queued tool that may run, honoring FIFO: a non-safe
-// tool that cannot start blocks the tools behind it.
+// tool that cannot start blocks the tools behind it. Once the tool context is
+// done (parent cancel or the run's MaxDuration deadline) nothing new starts:
+// queued tools stay queued and finish pairs them with a synthetic interrupted
+// result. A provider may keep streaming after cancellation, so a tool_use that
+// completes then must not be dispatched.
 func (e *streamExec) processQueue() {
+	if e.toolCtx.Err() != nil {
+		return
+	}
 	e.mu.Lock()
 	var start []*tracked
 	for _, t := range e.tools {
@@ -102,12 +109,19 @@ func (e *streamExec) processQueue() {
 func (e *streamExec) run(t *tracked) {
 	e.l.sem <- struct{}{} // bound concurrent tool execution
 	defer func() { <-e.l.sem }()
-	res, extra := e.l.execOne(e.toolCtx, t.block, func(p tool.ProgressInfo) {
-		e.mu.Lock()
-		t.prog = append(t.prog, p.Message)
-		e.mu.Unlock()
-		e.ping()
-	})
+	var res llm.ContentBlock
+	var extra []llm.Message
+	if e.toolCtx.Err() != nil {
+		// Cancelled while waiting for a concurrency slot: do not start the tool.
+		res = llm.ToolResultText(t.block.ID, "tool execution interrupted", true)
+	} else {
+		res, extra = e.l.execOne(e.toolCtx, t.block, func(p tool.ProgressInfo) {
+			e.mu.Lock()
+			t.prog = append(t.prog, p.Message)
+			e.mu.Unlock()
+			e.ping()
+		})
+	}
 	e.mu.Lock()
 	t.result = res
 	t.extra = extra
