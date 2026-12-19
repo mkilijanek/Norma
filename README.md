@@ -220,6 +220,45 @@ run.
 - Assistant messages that contain only redacted thinking blocks are kept in the
   history instead of being dropped.
 
+## Strict skill loading and skill search
+
+`skill.LoadDir` is unchanged. `skill.LoadDirStrict(dir, skill.LoadOptions{...})`
+is an opt-in loader for the same layout. It fails the whole load, with an error
+that names the file and the fix (test with `errors.Is` against
+`ErrInvalidSkill`, `ErrDuplicateSkill`, `ErrSkillTooLarge`,
+`ErrCatalogTooLarge`, `ErrUnsafeSkillPath`), when:
+
+- a manifest is not valid UTF-8, has missing or malformed YAML frontmatter, or
+  lacks a valid `name` (ASCII letters, digits, `.`, `_`, `-`; starts with a
+  letter or digit; at most 64) or a
+  nonempty `description`. There is no filename fallback for the name;
+- two manifests declare the same name;
+- a manifest, the skill count, the total catalog size or the number of root
+  entries exceeds its limit (defaults: 128 KiB, 256 skills, 4 MiB, 4096 entries;
+  descriptions 1024 bytes). Reads are bounded;
+- a skill directory or manifest under the root is a symlink, is not a regular
+  file, or resolves outside the root. The root itself may be a symlink and is
+  resolved once.
+
+Directories that `LoadDir` accepts can fail here: for example a root `README.md`
+without frontmatter, a manifest without a description, or duplicate names (where
+`LoadDir` keeps the later one). Only manifests are read; bundled scripts and
+resources are never read or executed. Checks are re-verified on the opened file,
+which narrows but does not close the window in which someone who can write to the
+root swaps a file. Keeping the root out of reach of less-trusted writers is the
+host's job.
+
+For large catalogs, set `Registry.BoundedListing = true` (before calling
+`Registry.Tool()`) and register
+`Registry.SearchTool()` next to `Registry.Tool()`. The Skill tool's listing then
+stops at its budget and ends with the number of omitted skills, instead of
+listing every remaining name. `SkillSearch` (and `Registry.Search`) returns names
+and short descriptions only: no instructions, directories or MCP names, and it
+never calls `OnInvoke`, so a search unlocks nothing. Invoking a skill by its exact
+name still loads only that skill's instructions, and they are still re-injected
+after compaction. Default: `BoundedListing` is false and the listing is
+unchanged.
+
 ## Protected paths for acceptEdits
 
 Under `acceptEdits`, Write/Edit/NotebookEdit are auto-approved inside the working
