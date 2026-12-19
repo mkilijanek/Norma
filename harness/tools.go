@@ -40,6 +40,12 @@ func (l *loop) execOne(toolCtx context.Context, use llm.ContentBlock, emitProgre
 		// own name by the same pipeline as a direct call.
 		tc.Dispatch = l.dispatcher(use.ID, emitProgress)
 	}
+	if use.Name == BatchReadToolsName {
+		// The batch tool gets only the read-only dispatcher, and only through
+		// an unexported context key: every batched call is authorized and
+		// hooked as itself, and nothing else can supply a looser dispatcher.
+		toolCtx = context.WithValue(toolCtx, batchDispatchKey{}, l.readOnlyDispatcher(use.ID, emitProgress))
+	}
 	// toolCtx is the per-turn snapshot taken by the executor: it carries the run's
 	// MaxDuration deadline, so a tool that overruns the wall-clock budget is interrupted
 	// here (the turn loop then enters wrap-up). During the wrap-up phase the next turn's
@@ -223,6 +229,9 @@ func (l *loop) dispatcher(toolUseID string, emitProgress func(tool.ProgressInfo)
 	return func(ctx context.Context, name string, in json.RawMessage) (tool.Result, error) {
 		if name == tool.ExecuteExtraToolName {
 			return tool.Errorf("Error: " + tool.ExecuteExtraToolName + " cannot invoke itself"), nil
+		}
+		if name == BatchReadToolsName {
+			return tool.Errorf("Error: " + BatchReadToolsName + " cannot be invoked through " + tool.ExecuteExtraToolName), nil
 		}
 		t, input, errText := l.prepare(name, in)
 		if errText != "" {
