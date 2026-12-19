@@ -32,6 +32,11 @@ const (
 	StatusCanceled Status = "canceled"
 	// StatusStopped: a hook stopped the child before it completed.
 	StatusStopped Status = "stopped"
+	// StatusSkipped: the child was never started, because a shared Budget
+	// refused it (Err wraps ErrBudgetExhausted) or because the context was
+	// already done when it was due to start (Err wraps ctx.Err()).
+	// It made no model call and used no tokens.
+	StatusSkipped Status = "skipped"
 	// StatusFailed: any other ending, such as a provider error, an exhausted
 	// context window or an unknown agent type. Err carries the cause.
 	StatusFailed Status = "failed"
