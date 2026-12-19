@@ -112,8 +112,9 @@ type Assertion struct {
 
 // TrialError is an infrastructure error with the phase it happened in.
 type TrialError struct {
-	Phase   Phase  `json:"phase"`
-	Message string `json:"message"`
+	Phase   Phase      `json:"phase"`
+	Class   ErrorClass `json:"class,omitempty"` // infrastructure cause (timeout, oom, setup, ...)
+	Message string     `json:"message"`
 }
 
 // TrialResult is the outcome of one trial.
@@ -145,6 +146,7 @@ type TaskReport struct {
 // Report is the result of a Runner.Run, in task order then trial order.
 type Report struct {
 	FormatVersion int          `json:"format_version"`
+	Manifest      *Manifest    `json:"manifest,omitempty"` // set when Runner.Manifest is
 	Trials        int          `json:"trials"`
 	Passed        int          `json:"passed"`
 	Failed        int          `json:"failed"`
@@ -166,6 +168,9 @@ type Runner struct {
 	Now func() time.Time
 	// OnTrial, when set, is called with each trial's result as it finishes.
 	OnTrial func(TrialResult)
+	// Manifest, when set, is copied (normalized and redacted, with Trials and
+	// TrialTimeoutMS filled from this Runner) into Report.Manifest.
+	Manifest *Manifest
 }
 
 // Run executes every task for r.Trials trials. It returns an error without
@@ -196,6 +201,11 @@ func (r *Runner) Run(ctx context.Context, tasks ...Task) (*Report, error) {
 		trials = 1
 	}
 	rep := &Report{FormatVersion: FormatVersion}
+	if r.Manifest != nil {
+		rep.Manifest = r.Manifest.normalized()
+		rep.Manifest.Trials = trials
+		rep.Manifest.TrialTimeoutMS = r.TrialTimeout.Milliseconds()
+	}
 	for _, t := range tasks {
 		tr := TaskReport{Task: t.Name, Results: []TrialResult{}}
 		for n := 1; n <= trials; n++ {
@@ -250,7 +260,7 @@ func (r *Runner) trial(ctx context.Context, t Task, n int) TrialResult {
 	start := r.now()
 	res := TrialResult{Task: t.Name, Trial: n, Assertions: []Assertion{}}
 	fail := func(p Phase, err error) {
-		res.Errors = append(res.Errors, TrialError{Phase: p, Message: err.Error()})
+		res.Errors = append(res.Errors, TrialError{Phase: p, Class: classify(p, err), Message: err.Error()})
 	}
 
 	if r.FixtureRoot != "" {
