@@ -26,6 +26,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 | `memory` | Persistent long-term memory: markdown-with-frontmatter files + a `MEMORY.md` index, relevance selection, staleness warnings, and `RecallMemory`/`RecordMemory` tools. A memory's file is the ASCII slug of its name and the name in its frontmatter is its identity: saving the same name updates it, while a name with no ASCII letter or digit, a control character or the slug `memory` fails with `memory.ErrInvalidName`, and a different name that maps to an existing file (`C#` after `C++`) fails with `memory.ErrNameCollision` instead of overwriting it. Saves to one directory are serialized within the process (collision check, record write and index rebuild as one step), and the record and `MEMORY.md` are each replaced atomically (temporary file in the same directory, fsync, rename), so a failed or interrupted save leaves the previous file intact and readers never see a truncated one. The record files are the source of truth: if the index write fails, `Save` returns the error with the record saved, and the next `Save` or `Store.RebuildIndex()` repairs the index; a `.memory-*.tmp` file left by a crash is ignored and safe to delete. Files are written 0600 as new inodes, so a symlink at a memory's path is replaced rather than written through. Processes sharing a directory are not locked against each other: a new record is published with a no-clobber hard link so another process cannot make it overwrite a different memory, but same-name updates are last-writer-wins and a concurrent index rebuild can miss a record until the next rebuild. |
 | `skill` | Named, reusable instruction packages loaded from `SKILL.md` files (YAML frontmatter — `name`/`description`/`license`/`compatibility`/`mcps` — plus a Markdown body). A `Skill` tool injects a chosen skill's procedure on demand as standing guidance that survives compaction, and can unlock a skill's declared MCP tools on invocation. |
 | `coordinator` | Coordinator mode: a top-level agent that decomposes work and delegates to isolated `worker` subagents — LLM-driven (Agent tool + system segment) or programmatic (`RunParallel` fan-out). |
+| `eval` | Offline agent evaluation: `Task` (input, setup, agent, grader), a `Runner` that runs repeated trials in fresh fixture directories, outcome graders that check files and tool calls rather than the final text, a `ScriptedProvider` that replays fixed model turns, and a versioned JSON `Report`. See [Agent evaluation](#agent-evaluation). |
 | `agentcore` | The public entry point: a stateful `Session` whose `Prompt` streams the loop, plus a one-shot `Run`. Aggregates everything above, and optionally persists an append-only JSONL transcript so a session can be resumed (`Session.Resume`). Each transcript record is capped at `transcript.MaxRecordBytes` (64 MiB) on both write and read; an oversized record is rejected (`transcript.ErrRecordTooLarge`) without touching earlier data. An interrupted final record (crash or full disk mid-append) is dropped on load and truncated from the file before the next append, the preceding history is kept, and after `Session.Resume` it is reported by `Session.ResumeRecovery()`; a malformed record anywhere else fails with `transcript.ErrCorruptRecord`. A tool call in the resumed history with no recorded result (a crash after the tool ran but before its result was persisted, or a result record lost mid-history) is kept and paired with a synthetic error result stating its outcome is UNKNOWN; nothing is executed or retried, Resume does not write the synthetic results to the transcript, and the affected call IDs and tool names (never arguments) are reported by `Session.ResumeUnresolvedToolCalls()`. |
 
 ## Quick start
@@ -529,3 +530,58 @@ Authoring checklist for tools a small model must pick correctly:
 whose lint diagnostics are pinned, and scripted selection cases
 (`testdata/selection.json`) replayed offline through `harness.Query`. No live
 model is called.
+
+## Agent evaluation
+
+Package `eval` runs offline evaluations of agent behaviour. A `Task` has an
+`Input` prompt, an optional `Setup` that seeds the fixture, an optional `Agent`
+that overrides `Runner.Agent`, and a `Grade` function. `Runner.Run` runs each
+task `Trials` times, one at a time. Each trial gets a new directory under
+`FixtureRoot` (`Fixture.Dir`), and the directory is deleted when the trial
+ends, so trials never share state.
+
+Graders check what the agent actually did: file contents (`FileEquals`,
+`FileAbsent`), tool calls (`ToolUsed`, `ToolNotUsed`, `ToolUses`), or any
+condition passed to `Check`. They do not check the model's final text. If the
+model says it wrote a file and the file is not there, the trial fails.
+
+Each trial ends as `pass` (every assertion passed), `fail` (at least one
+assertion failed) or `error` (infrastructure problem). An `error` trial records
+the phase that failed (`fixture`, `setup`, `agent`, `grade` or `cleanup`) and
+the message. These cases are errors:
+
+- setup returns an error (the agent and grader are then skipped);
+- the agent returns an error or no terminal state;
+- the loop ends with `Terminal.Err` set (model error, prompt too long, or
+  cancellation, including the `Runner.TrialTimeout` deadline);
+- the grader returns an error or no assertions at all;
+- a panic;
+- a `Fixture.Cleanup` function returns an error, or the fixture cannot be
+  removed.
+
+A run stopped by its own budget (`MaxTurns`, `MaxDuration`) ends with
+`Terminal.Err` unset, so it is graded like any other outcome. When no terminal
+state exists (for example after a setup error), `usage` is omitted rather than
+reported as zero.
+
+Errors are never dropped.
+
+`QueryAgent` adapts `harness.Query` and calls its build function once per
+trial. Any `AgentFunc` that returns a `*harness.Terminal` works, so you can
+also wrap an `agentcore.Session`. `ScriptedProvider` (`TextTurn`, `ToolTurn`,
+`WithUsage`) is an `llm.Provider` that replays fixed turns with no network
+access or API keys. A run with real models is only possible if the host
+supplies a real provider. Create a new `ScriptedProvider` for each trial. Once
+its script runs out, it returns `ErrScriptExhausted`, which the runner records
+as an agent error.
+
+`Report` is deterministic: tasks appear in the order given and trials in the
+order run, with per-trial assertions, terminal reason, turns, usage and
+`elapsed_ms` (set `Runner.Now` for a fixed clock), plus pass, fail and error
+counts per task and in total. `Report.FormatVersion` (`eval.FormatVersion`,
+currently `1`) versions the JSON shape. New fields can be added within a
+version; removing or renaming a field increments it. Results do not include
+prompts or the final model text (a failed `FileEquals` quotes up to 200 bytes
+of the file). `go test ./eval` includes scripted cases for tool
+selection, malformed tool input, a denied write, a successful write and a false
+claim of success.
