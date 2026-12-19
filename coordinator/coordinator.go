@@ -8,14 +8,17 @@ package coordinator
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mkilijanek/Norma/harness"
 	"github.com/mkilijanek/Norma/llm"
 	"github.com/mkilijanek/Norma/permission"
 	"github.com/mkilijanek/Norma/subagent"
 	"github.com/mkilijanek/Norma/tool"
+	"github.com/mkilijanek/Norma/transcript"
 )
 
 // DefaultWorkerPrompt is the default system prompt for worker subagents.
@@ -58,6 +61,15 @@ type Config struct {
 	// AgentTool (see subagent.Config.OnOutcome). It must be safe for concurrent
 	// use. Nil, the default, changes nothing.
 	OnOutcome func(subagent.Outcome)
+	// Budget, when non-nil, is a shared work budget (launches, cumulative turns,
+	// deadline) every worker must be admitted by before it starts, for both
+	// RunParallel and workers the coordinator model starts through AgentTool;
+	// a refused worker ends with subagent.StatusSkipped. Workers' own nested
+	// delegations are charged to it too. Nil, the default, changes nothing.
+	Budget *subagent.Budget
+	// MaxDuration is a per-worker wall-clock cap (subagent.Definition.MaxDuration);
+	// zero, the default, is no limit.
+	MaxDuration time.Duration
 }
 
 func (c *Config) workerPrompt() []string {
@@ -94,12 +106,14 @@ func (c *Config) subagentConfig() subagent.Config {
 		MaxToolOutputChars:      c.MaxToolOutputChars,
 		UntrustedOutputBoundary: c.UntrustedOutputBoundary,
 		OnOutcome:               c.OnOutcome,
+		Budget:                  c.Budget,
 		Agents: map[string]subagent.Definition{
 			"worker": {
 				Description:    "Executes a research, implementation, or verification task autonomously and reports back.",
 				Prompt:         c.workerPrompt(),
 				PermissionMode: c.mode(),
 				MaxTurns:       c.MaxTurns,
+				MaxDuration:    c.MaxDuration,
 			},
 		},
 	}
@@ -143,6 +157,11 @@ type Result struct {
 // and returns results in task order. Each worker's usage is its own: summing
 // Outcome.Usage across results gives the workers' total without counting any
 // token twice.
+//
+// Once ctx is done no further worker is started: every task still queued gets
+// a result with subagent.StatusSkipped and an Err wrapping ctx.Err(), and
+// RunParallel returns after the workers already started have settled. A task
+// refused by Budget is likewise StatusSkipped, with subagent.ErrBudgetExhausted.
 func (c *Config) RunParallel(ctx context.Context, tasks []string) []Result {
 	cfg := c.subagentConfig()
 	results := make([]Result, len(tasks))
@@ -153,8 +172,24 @@ func (c *Config) RunParallel(ctx context.Context, tasks []string) []Result {
 	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for i, task := range tasks {
+		// Wait for a slot, but stop queuing as soon as ctx is done. select picks
+		// at random when both are ready, so check ctx again after acquiring.
+		acquired := false
+		select {
+		case sem <- struct{}{}:
+			acquired = true
+		case <-ctx.Done():
+		}
+		if err := ctx.Err(); err != nil {
+			if acquired {
+				<-sem
+			}
+			for j := i; j < len(tasks); j++ {
+				results[j] = c.skipped(tasks[j], err)
+			}
+			break
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(i int, task string) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -174,4 +209,19 @@ func (c *Config) RunParallel(ctx context.Context, tasks []string) []Result {
 	}
 	wg.Wait()
 	return results
+}
+
+// skipped is the result of a task RunParallel never started because ctx was
+// done; it is reported to OnOutcome like any other worker outcome.
+func (c *Config) skipped(task string, cause error) Result {
+	o := subagent.Outcome{
+		ID:        transcript.NewAgentID(),
+		AgentType: "worker",
+		Status:    subagent.StatusSkipped,
+		Err:       fmt.Errorf("coordinator: task not started: %w", cause),
+	}
+	if c.OnOutcome != nil {
+		c.OnOutcome(o)
+	}
+	return Result{Task: task, Err: o.Err, Outcome: o}
 }

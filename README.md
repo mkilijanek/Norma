@@ -220,7 +220,8 @@ a child stops at its turn budget. `subagent.RunOutcome` returns a
 - `ID`: a unique id per run; with `Config.Transcript` set it is also the id of
   the run's sidechain transcript.
 - `Status`: `completed`, `max_turns`, `timeout` (a run budget or a context
-  deadline), `canceled`, `stopped` (a hook) or `failed`, plus the loop's raw
+  deadline), `canceled`, `stopped` (a hook), `skipped` (never started; see
+  below) or `failed`, plus the loop's raw
   `Reason`, `Err`, `Turns` and `Duration`. Only `completed` means the task
   finished; treat any other value, including ones added later, as not completed.
 - `Usage`: the child's own tokens. The parent loop never adds them to its own
@@ -231,9 +232,42 @@ a child stops at its turn budget. `subagent.RunOutcome` returns a
 `subagent.Config.OnOutcome` (and `coordinator.Config.OnOutcome`) receives the
 outcome of every child run, including those the model starts through the
 `Agent` tool, whose tool result is unchanged. `coordinator.Result.Outcome`
-carries each `RunParallel` worker's outcome, in task order; a canceled context
-shows as `canceled`, not `failed`. `Run`, `Result.Output` and `Result.Err` are
-unchanged.
+carries each `RunParallel` worker's outcome, in task order; a worker in flight
+when the context is canceled shows as `canceled`, not `failed`. No child run
+starts once its context is done: `RunOutcome` (and `Run`, the `Agent` tool)
+returns `skipped` with the context error, and `RunParallel` gives each task
+still queued a `skipped` result whose `Err` wraps the context error, returning
+after the workers already started have settled. `Run`, `Result.Output` and `Result.Err`
+are otherwise unchanged.
+
+## Child-run budgets
+
+`subagent.Definition.MaxDuration` (and `coordinator.Config.MaxDuration` for
+workers) bounds one child's wall-clock time, ending it with `timeout`.
+
+For a limit shared by many children, a host creates a `subagent.Budget` with
+`subagent.NewBudget(subagent.BudgetLimits{MaxLaunches, MaxTurns, Deadline})`
+(each zero field is off) and sets it on `subagent.Config.Budget` or
+`coordinator.Config.Budget`. Nil, the default, changes nothing. A Budget is a
+value the host owns, not a global; use one per independent run.
+
+- Every child run must be admitted before it starts, atomically: a refused run
+  fires no hook, writes no transcript and makes no model call. It ends with
+  `skipped` and an `Err` matching `errors.Is(err, subagent.ErrBudgetExhausted)`;
+  the `Agent` tool reports it as "subagent not started".
+- `MaxLaunches` caps admitted runs. `MaxTurns` caps the turns of all runs
+  together: a run reserves its `Definition.MaxTurns` (cut to what is left, or
+  all that is left when the definition has no limit) on admission and returns
+  the unused turns when it settles.
+- `Deadline` refuses runs after it, and is set on each admitted run's context,
+  so a run still in flight is cut off with `timeout`.
+- An admitted run carries its budgets on its context. A child that delegates
+  again is charged to them as well, whatever budget the nested `Config` names,
+  so nested delegation can add limits but not reset them.
+- `Budget.Usage()` reports launches, refusals, turns and the summed
+  `Outcome.Usage` of settled runs. Token usage is observed after each model
+  call, so it attributes tokens but is not a ceiling: a Budget has no token
+  limit and does not stop a call before inference.
 
 ## NOA summaries and skill arguments
 

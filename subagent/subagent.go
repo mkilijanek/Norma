@@ -26,6 +26,10 @@ type Definition struct {
 	Tools          []string        // tool names it may use (empty = inherit all)
 	PermissionMode permission.Mode // its permission mode (default: parent's)
 	MaxTurns       int
+	// MaxDuration bounds the child's wall-clock time (harness.QueryInput.MaxDuration):
+	// checked at the turn boundary and interrupting an overrunning tool, it ends
+	// the run with StatusTimeout. Zero, the default, is no limit.
+	MaxDuration time.Duration
 }
 
 // Config wires the Agent tool.
@@ -70,6 +74,12 @@ type Config struct {
 	// the goroutine that ran the child, so it must be safe for concurrent use
 	// when children run in parallel. Nil, the default, changes nothing.
 	OnOutcome func(Outcome)
+	// Budget, when non-nil, is a shared work budget every child run must be
+	// admitted by before it starts (see Budget). A run refused by it, or by a
+	// budget inherited from an enclosing run, ends with StatusSkipped. Nil, the
+	// default, adds no limit, though budgets inherited through the context
+	// still apply.
+	Budget *Budget
 }
 
 type ctxKey int
@@ -121,6 +131,9 @@ func NewTool(cfg Config) tool.CoreTool {
 				return tool.Errorf(fmt.Sprintf("Error: unknown agent_type %q", in.AgentType)), nil
 			}
 			o, text := run(ctx, cfg, def, in.AgentType, in.Prompt, tc.WorkingDir)
+			if o.Status == StatusSkipped {
+				return tool.Errorf("Error: subagent not started: " + o.Err.Error()), nil
+			}
 			if o.Err != nil {
 				return tool.Errorf("Error: subagent failed: " + o.Err.Error()), nil
 			}
@@ -151,6 +164,18 @@ func Run(ctx context.Context, cfg Config, agentType, prompt, workDir string) (st
 func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, workDir string) (Outcome, string) {
 	start := time.Now()
 	o := Outcome{ID: transcript.NewAgentID(), AgentType: agentType}
+	// Admission comes before any side effect: a refused run fires no hook,
+	// writes no transcript and makes no model call.
+	adm, err := admit(ctx, cfg.Budget, def.MaxTurns)
+	if err != nil {
+		o.Status, o.Err = StatusSkipped, err
+		if cfg.OnOutcome != nil {
+			cfg.OnOutcome(o)
+		}
+		return o, ""
+	}
+	ctx, cancel := adm.context(ctx)
+	defer cancel()
 	if cfg.Hooks != nil {
 		if hs, ok := cfg.Hooks.(interface {
 			FireSubagentStart(context.Context, string)
@@ -167,7 +192,8 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 		System:                  def.Prompt,
 		Messages:                []llm.Message{seed},
 		Tools:                   registry,
-		MaxTurns:                def.MaxTurns,
+		MaxTurns:                adm.turns,
+		MaxDuration:             def.MaxDuration,
 		WorkingDir:              workDir,
 		AgentID:                 agentType,
 		ToolOutputDir:           cfg.ToolOutputDir,
@@ -214,6 +240,7 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 	o.Status = classify(o.Reason, o.Err)
 	o.Text, o.TextTruncated = boundText(final, MaxOutcomeTextBytes)
 	o.Duration = time.Since(start)
+	adm.settle(o.Turns, o.Usage)
 	if cfg.OnOutcome != nil {
 		cfg.OnOutcome(o)
 	}

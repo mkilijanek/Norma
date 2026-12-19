@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/mkilijanek/Norma/llm"
 	"github.com/mkilijanek/Norma/permission"
@@ -141,26 +140,153 @@ func TestRunParallelOutcomes(t *testing.T) {
 	}
 }
 
-// Canceling ctx is reported as StatusCanceled, distinct from a failure, for
-// workers in flight and for workers started after the cancel.
+// Canceling ctx is reported as StatusCanceled for a worker in flight; workers
+// still queued behind the full semaphore are never started and come back as
+// StatusSkipped, in task order, with the context error.
 func TestRunParallelCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Cancel once "block A" is in its model call, holding the only slot.
+	p := &countingProvider{onCall: cancel}
+	var mu sync.Mutex
+	var hooked []subagent.Outcome
 	c := &Config{
-		Provider:       taskProvider{},
+		Provider:       p,
 		PermissionMode: permission.ModeBypass,
 		WorkingDir:     t.TempDir(),
 		MaxParallel:    1,
+		OnOutcome: func(o subagent.Outcome) {
+			mu.Lock()
+			hooked = append(hooked, o)
+			mu.Unlock()
+		},
 	}
-	// With one slot, "block A" is in flight when ctx is canceled and
-	// "block B" starts only afterwards.
-	time.AfterFunc(20*time.Millisecond, cancel)
-	results := c.RunParallel(ctx, []string{"block A", "block B"})
-	for _, r := range results {
-		if r.Outcome.Status != subagent.StatusCanceled || !errors.Is(r.Err, context.Canceled) {
-			t.Fatalf("task %q: status %q err %v, want canceled", r.Task, r.Outcome.Status, r.Err)
+	tasks := []string{"block A", "task B", "task C"}
+	results := c.RunParallel(ctx, tasks)
+	want := []subagent.Status{subagent.StatusCanceled, subagent.StatusSkipped, subagent.StatusSkipped}
+	for i, r := range results {
+		if r.Task != tasks[i] || r.Outcome.Status != want[i] || !errors.Is(r.Err, context.Canceled) || !errors.Is(r.Outcome.Err, context.Canceled) {
+			t.Fatalf("result %d: task %q status %q err %v, want %q canceled", i, r.Task, r.Outcome.Status, r.Err, want[i])
 		}
 	}
+	if n := p.count(); n != 1 {
+		t.Fatalf("model calls = %d, want 1 (no worker may start after cancel)", n)
+	}
+	if len(hooked) != len(tasks) {
+		t.Fatalf("OnOutcome called %d times, want %d", len(hooked), len(tasks))
+	}
+}
+
+// A context already done starts nothing.
+func TestRunParallelCanceledBeforeStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := &countingProvider{}
+	c := &Config{Provider: p, PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir()}
+	for _, r := range c.RunParallel(ctx, []string{"task A", "task B"}) {
+		if r.Outcome.Status != subagent.StatusSkipped || !errors.Is(r.Err, context.Canceled) {
+			t.Fatalf("task %q: status %q err %v", r.Task, r.Outcome.Status, r.Err)
+		}
+	}
+	if p.count() != 0 {
+		t.Fatalf("model calls = %d, want 0", p.count())
+	}
+}
+
+// A shared budget caps worker launches; refused tasks are skipped, not run,
+// and results stay in task order.
+func TestRunParallelBudgetExhausted(t *testing.T) {
+	p := &countingProvider{}
+	b := subagent.NewBudget(subagent.BudgetLimits{MaxLaunches: 2})
+	c := &Config{Provider: p, PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxParallel: 4, Budget: b}
+	tasks := []string{"task A", "task B", "task C", "task D"}
+	results := c.RunParallel(context.Background(), tasks)
+	var done, skipped int
+	for i, r := range results {
+		if r.Task != tasks[i] {
+			t.Fatalf("result %d is for %q (order not kept)", i, r.Task)
+		}
+		switch r.Outcome.Status {
+		case subagent.StatusCompleted:
+			done++
+		case subagent.StatusSkipped:
+			if !errors.Is(r.Err, subagent.ErrBudgetExhausted) || r.Output != "" {
+				t.Fatalf("task %q: skipped with err %v output %q", r.Task, r.Err, r.Output)
+			}
+			skipped++
+		default:
+			t.Fatalf("task %q: status %q", r.Task, r.Outcome.Status)
+		}
+	}
+	if done != 2 || skipped != 2 || p.count() != 2 {
+		t.Fatalf("completed %d skipped %d model calls %d, want 2/2/2", done, skipped, p.count())
+	}
+	if u := b.Usage(); u.Launches != 2 || u.Skipped != 2 || u.Usage != (llm.Usage{InputTokens: 14, OutputTokens: 6}) {
+		t.Fatalf("budget usage %+v", u)
+	}
+}
+
+// Two coordinator runs with their own budgets, at the same time, are
+// independent: each admits exactly its own limit.
+func TestRunParallelIndependentBudgets(t *testing.T) {
+	limits := []int{1, 3}
+	tasks := []string{"task A", "task B", "task C", "task D"}
+	var wg sync.WaitGroup
+	got := make([][]Result, len(limits))
+	providers := make([]*countingProvider, len(limits))
+	for i, n := range limits {
+		providers[i] = &countingProvider{}
+		c := &Config{
+			Provider: providers[i], PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxParallel: 2,
+			Budget: subagent.NewBudget(subagent.BudgetLimits{MaxLaunches: n}),
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i] = c.RunParallel(context.Background(), tasks)
+		}()
+	}
+	wg.Wait()
+	for i, n := range limits {
+		done := 0
+		for _, r := range got[i] {
+			if r.Outcome.Completed() {
+				done++
+			}
+		}
+		if done != n || providers[i].count() != n {
+			t.Fatalf("run %d: completed %d, model calls %d, want %d", i, done, providers[i].count(), n)
+		}
+	}
+}
+
+// countingProvider is taskProvider with a count of model calls.
+// onCall, when set, runs at the start of every call.
+type countingProvider struct {
+	taskProvider
+	onCall func()
+	mu     sync.Mutex
+	calls  int
+}
+
+func (p *countingProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	if p.onCall != nil {
+		p.onCall()
+	}
+	return p.taskProvider.Stream(ctx, req)
+}
+
+func (p *countingProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return accumulateStream(ctx, p, req)
+}
+
+func (p *countingProvider) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
 }
 
 // Outcomes of workers the coordinator model starts through AgentTool reach
