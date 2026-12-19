@@ -238,8 +238,9 @@ interfaces, discovered by type assertion:
 - `llm.CapabilityReporter` reports `llm.Capabilities` (checkpoints, checkpoint
   fork, cache breakpoints, cache read/write counters, `Usage.ContextTokens`) as
   `yes`, `no` or `unknown`. `llm.CapabilitiesOf(p)` returns the report verbatim,
-  or all-`unknown` when there is none. Nothing is inferred. The built-in
-  adapters do not report yet, so they are `unknown`.
+  or all-`unknown` when there is none. Nothing is inferred from a base URL or
+  a model name. The built-in adapters report what their code and wire format
+  prove (see [Built-in adapter capabilities](#built-in-adapter-capabilities-and-call-telemetry-opt-in)).
 - `llm.IdentityReporter` reports the `llm.ModelIdentity` being served: adapter,
   model, revision, tokenizer and chat template. An empty field means unknown.
   Exact reuse requires `Complete()` (all fields except `Revision`). Hosts can set
@@ -310,6 +311,68 @@ driver:
   memory only, and nothing is persisted: a resumed session starts empty and
   rebuilds from its transcript.
 
+### Built-in adapter capabilities and call telemetry (opt-in)
+
+The built-in adapters implement `llm.CapabilityReporter` (NCE-005). The report
+follows from the adapter code and the wire format's response schema, never
+from the base URL. `llm/adapter_capabilities.go` documents each value, and
+`TestBuiltinCapabilityMatrix` pins them:
+
+| Capability | `anthropic` | `openai` | `openai-responses` |
+|---|---|---|---|
+| `Checkpoints`, `CheckpointFork` | no | no | no |
+| `CacheBreakpoints` | yes (system prompt only) | no | no |
+| `CacheReadTokens` | yes (`cache_read_input_tokens`) | unknown | yes (`input_tokens_details.cached_tokens`) |
+| `CacheWriteTokens` | yes (`cache_creation_input_tokens`) | no | no |
+| `ContextTokens` | no | no | no |
+
+Cache counters are `yes` where the format's own usage object defines the
+field and the adapter parses it. They are `no` where the format defines no
+such field. `openai` cache reads are `unknown`, because `prompt_tokens_details`
+is an optional part of the Chat Completions usage object, so a `0` there may
+mean "not reported".
+
+A compatible server or emulation on any format may still omit a field its
+format defines. The per-call `CacheReadReported` and `CacheWriteReported` flags
+below tell a real zero from a missing field.
+
+Set `llm.Config.Telemetry` (or `llamaserver.Config.Telemetry`) to an
+`llm.TelemetrySink` to receive one `llm.CallTelemetry` per `Stream` or
+`Complete` call. It is off by default. When it is off, `NewProvider` returns the
+bare adapter. When it is on, requests, events and usage are unchanged. A record
+keeps three kinds of figures apart:
+
+- **Provider counters.** `Usage` is exactly what the call returned.
+  `CacheReadReported` and `CacheWriteReported` say whether the response carried
+  the cache-counter key:
+  - `yes`: a `0` is a real zero.
+  - `no`: the key was absent, so a `0` means "not reported".
+  - `unknown`: the response had no usage.
+- **Client-observed timing.** All timing is measured on the caller's clock, so
+  it includes network, queueing and server prefill. None of it is billed or
+  server-reported:
+  - `TimeToHeaders`
+  - `TimeToFirstEvent` (TTFT to the first text, thinking or tool-use event; `Stream` only)
+  - `Generation` (first content event to end of stream; `Stream` only). This is
+    a lower bound on decode time.
+  - `ConsumerTime` (`Stream` only). The stream is a pull iterator, so this is
+    the time the caller's loop body held it: rendering, tool dispatch,
+    permission prompts. It is subtracted from the two figures above, and
+    `TimeToFirstEvent + Generation + ConsumerTime = Duration`.
+  - `Duration` (wall clock)
+- **Call shape.**
+  - `Format`, `Model` (capped at 128 bytes) and `Stream`.
+  - `Attempts`: HTTP requests sent, including retries.
+  - `EmptyRetries`: OpenAI empty-response re-requests, each of which re-sends the whole prompt.
+  - The last `StatusCode`.
+  - A closed `Outcome`: `ok`, `error`, `canceled` or `abandoned`.
+
+A record is fixed-size. It carries no URL, header, key, request or response
+body, prompt, tool argument or error text. Local estimates such as
+`compaction.EstimateTokens` are never mixed in. The sink is called
+synchronously, once per call, after the call ends. It must be safe for
+concurrent use.
+
 ## llama.cpp server adapter (opt-in, experimental)
 
 `llamaserver.New(ctx, llamaserver.Config{BaseURL: "http://127.0.0.1:8080"})` connects to a `llama-server` that the host built from a pinned llama.cpp release and started with the GGUF file of its choice. [ADR 0002](docs/adr/0002-native-ggml-backend-isolation.md) explains why this is an external process rather than cgo bindings. The package is pure Go, adds no dependency, and a program that never imports it is unchanged.
@@ -321,6 +384,7 @@ driver:
   - `Checkpoints` and `CheckpointFork` are `no` unless `Config.SlotCheckpoints` is set. Once it is set they are `unknown` until the first slot save succeeds (`yes`) or the server answers `501` (`no`: start it with `--slot-save-path`).
   - `CacheBreakpoints` is `no`.
   - The usage counters are `unknown`.
+- **Telemetry:** `Config.Telemetry` is passed to the generation adapter (`Format` `openai`). Checkpoint prefill calls are not reported.
 - **Checkpoints** (`llm.Checkpointer`) use llama-server slot save/restore:
   - Create prefills the covered prefix into a slot and saves it to a file named `norma-<random>-<n>.bin`. The prefill is an extra request (`max_tokens: 1`) whose usage is not reported; with `segment.Checkpoints` that is one per turn.
   - Restore only validates the handle.

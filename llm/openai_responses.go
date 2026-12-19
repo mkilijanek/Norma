@@ -146,6 +146,7 @@ func (p *openaiResponsesProvider) Stream(ctx context.Context, req CompletionRequ
 			return
 		}
 		defer resp.Body.Close()
+		tr := traceFrom(ctx)
 		scan := newSSEScanner(resp.Body, p.cfg.MaxStreamLineBytes, p.cfg.MaxStreamEventBytes)
 		for {
 			event, data, serr := scan.next()
@@ -159,6 +160,7 @@ func (p *openaiResponsesProvider) Stream(ctx context.Context, req CompletionRequ
 			if data == "" {
 				continue
 			}
+			tr.sawUsage(data)
 			ev, ok, perr := parseResponsesFrame(event, data)
 			if perr != nil {
 				yield(StreamEvent{}, perr)
@@ -262,6 +264,9 @@ func (p *openaiResponsesProvider) Complete(ctx context.Context, req CompletionRe
 	raw, err := readBody(resp.Body, maxResponseBytes)
 	if err != nil {
 		return Message{}, "", Usage{}, err
+	}
+	if tr := traceFrom(ctx); tr != nil {
+		tr.sawUsage(string(raw))
 	}
 	return parseResponsesResponse(raw)
 }

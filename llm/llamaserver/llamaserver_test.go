@@ -286,6 +286,34 @@ func TestStreamUnpinnedByDefault(t *testing.T) {
 	}
 }
 
+type telemetrySink struct {
+	mu   sync.Mutex
+	recs []llm.CallTelemetry
+}
+
+func (s *telemetrySink) ObserveCall(c llm.CallTelemetry) {
+	s.mu.Lock()
+	s.recs = append(s.recs, c)
+	s.mu.Unlock()
+}
+
+// Telemetry is passed to the generation adapter only; the provider's own
+// capability report is unchanged by it.
+func TestTelemetryPassthrough(t *testing.T) {
+	_, srv := newFake(t)
+	sink := &telemetrySink{}
+	p := mustNew(t, Config{BaseURL: srv.URL, Telemetry: sink})
+	text(t, p, context.Background(), req2)
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.recs) != 1 || sink.recs[0].Format != llm.FormatOpenAI || sink.recs[0].Outcome != llm.CallOK || !sink.recs[0].Stream {
+		t.Fatalf("records = %+v", sink.recs)
+	}
+	if c := llm.CapabilitiesOf(p); c.CacheReadTokens != llm.CapabilityUnknown || c.CacheBreakpoints != llm.CapabilityNo {
+		t.Fatalf("capabilities = %+v", c)
+	}
+}
+
 func TestStreamToolCall(t *testing.T) {
 	f, srv := newFake(t)
 	f.chat = func(w http.ResponseWriter, r *http.Request) {

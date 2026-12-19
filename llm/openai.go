@@ -318,6 +318,7 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 			yield(StreamEvent{}, err)
 			return
 		}
+		tr := traceFrom(ctx)
 		for attempt := 0; ; attempt++ {
 			resp, err := doStream(ctx, p.cfg, p.cfg.BaseURL+"/chat/completions", body, func(r *http.Request) {
 				r.Header.Set("content-type", "application/json")
@@ -356,6 +357,7 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 				if data == "[DONE]" {
 					break
 				}
+				tr.sawUsage(data)
 				evs, sr, u, ok := parseOpenAIFrame(data, started)
 				if sr != "" {
 					stopReason = sr
@@ -386,6 +388,7 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 			// Empty completion: re-request a few times before surfacing it. Safe
 			// to retry because nothing was yielded downstream this attempt.
 			if !emitted && isEmptyResponseRetryable(stopReason) && attempt < p.cfg.emptyRetries() {
+				tr.emptyRetry()
 				if !backoffSleep(ctx, p.cfg.emptyRetryDelay(attempt)) {
 					yield(StreamEvent{}, ctx.Err())
 					return
@@ -425,6 +428,9 @@ func (p *openaiProvider) Complete(ctx context.Context, req CompletionRequest) (M
 		if rerr != nil {
 			return Message{}, "", Usage{}, rerr
 		}
+		if tr := traceFrom(ctx); tr != nil {
+			tr.sawUsage(string(raw))
+		}
 		msg, stop, usage, perr := parseOpenAIResponse(raw)
 		if perr != nil {
 			return Message{}, "", Usage{}, perr
@@ -432,6 +438,7 @@ func (p *openaiProvider) Complete(ctx context.Context, req CompletionRequest) (M
 		// Empty completion (no content blocks): re-request a few times before
 		// returning it, mirroring the streaming path.
 		if len(msg.Content) == 0 && isEmptyResponseRetryable(stop) && attempt < p.cfg.emptyRetries() {
+			traceFrom(ctx).emptyRetry()
 			if !backoffSleep(ctx, p.cfg.emptyRetryDelay(attempt)) {
 				return Message{}, "", Usage{}, ctx.Err()
 			}

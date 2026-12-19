@@ -74,6 +74,10 @@ type Config struct {
 	MaxRetries          int
 	MaxStreamLineBytes  int
 	MaxStreamEventBytes int
+	// Telemetry, when non-nil, is passed to the generation adapter as
+	// llm.Config.Telemetry: one llm.CallTelemetry (Format "openai") per Stream
+	// or Complete call. Checkpoint prefill calls are not reported. Nil = off.
+	Telemetry llm.TelemetrySink
 	// SlotCheckpoints enables llm.Checkpointer through llama-server slot
 	// save/restore. The server must run with --slot-save-path; otherwise the
 	// first create fails with llm.ErrCheckpointUnsupported and the capability
@@ -166,9 +170,11 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 		MaxStreamLineBytes:  cfg.MaxStreamLineBytes,
 		MaxStreamEventBytes: cfg.MaxStreamEventBytes,
 	}
+	lc.Telemetry = cfg.Telemetry
 	if p.gen, err = llm.NewProvider(lc); err != nil {
 		return nil, err
 	}
+	lc.Telemetry = nil
 	lc.EmptyResponseRetries = -1
 	if p.prefill, err = llm.NewProvider(lc); err != nil {
 		return nil, err

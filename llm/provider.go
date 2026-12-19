@@ -135,6 +135,14 @@ type Config struct {
 	MaxStreamLineBytes  int
 	MaxStreamEventBytes int
 
+	// Telemetry, when non-nil, receives one CallTelemetry per Stream or
+	// Complete call: attempts, HTTP status, client-observed timing (time to
+	// headers, time to first content event, generation, duration), the
+	// provider-reported usage and whether the response carried the cache
+	// counter keys. It never changes a request or a response and records no
+	// URL, header, key, body or error text. Nil (default) = off.
+	Telemetry TelemetrySink
+
 	limiter *rateLimiter // built from RateLimit by NewProvider; shared via the provider
 }
 
@@ -203,6 +211,15 @@ func NewProvider(cfg Config) (Provider, error) {
 	if cfg.RateLimit != nil {
 		cfg.limiter = newRateLimiter(*cfg.RateLimit) // shared by the provider (cfg copies the pointer)
 	}
+	p, err := newAdapter(cfg)
+	if err != nil || cfg.Telemetry == nil {
+		return p, err
+	}
+	return &observedProvider{inner: p, cfg: cfg, sink: cfg.Telemetry}, nil
+}
+
+// newAdapter builds the bare adapter for cfg.Format (defaults applied).
+func newAdapter(cfg Config) (Provider, error) {
 	switch cfg.Format {
 	case FormatAnthropic:
 		if cfg.APIKey == "" {

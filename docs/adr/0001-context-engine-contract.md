@@ -171,6 +171,44 @@ server could support. Anything not verified against the adapter code is marked
 | Tokenizer or template identity | no | no | no | no | optional `llm.IdentityReporter` (`llm.ModelIdentity`, `llm.IdentityOf`) |
 | Retry re-sends full prefix | pre-stream only | pre-stream, plus empty-response retry | pre-stream only | as `openai` | host-defined |
 
+**Addendum (NCE-005, #103).** The matrix above stays as inspected. The
+built-in adapters now report it through `llm.CapabilityReporter`
+(`llm/adapter_capabilities.go`, pinned by `TestBuiltinCapabilityMatrix`):
+
+- `Checkpoints`, `CheckpointFork` and `ContextTokens` are `no` everywhere.
+- `CacheBreakpoints` is `yes` only for `anthropic`.
+- `CacheWriteTokens` is `yes` only for `anthropic`.
+- `CacheReadTokens`:
+  - `yes` for `anthropic` and `openai-responses`. Their usage objects define
+    the counter as a field, and the adapter parses it.
+  - `unknown` for `openai`. The matrix above says **yes** for the read counter
+    on this format; NCE-005 deliberately downgrades it. `prompt_tokens_details`
+    is an optional part of the Chat Completions usage object, so the adapter
+    cannot tell "0 hits" from "not reported".
+
+A compatible server or emulation on any format may still omit a field its
+format defines. `TestCapabilitiesUnknownByDefault` now checks only providers
+without a report. Built-ins are pinned by the matrix test instead.
+
+The opt-in `llm.Config.Telemetry` sink (`llm.CallTelemetry`) tells the two cases
+apart per call with `CacheReadReported` / `CacheWriteReported`: was the key
+present? The sink also records the following, kept apart from the provider
+counters in `Usage`:
+
+- Client-observed timing:
+  - time to headers
+  - time to first content event
+  - generation
+  - consumer time, meaning time the pull-iterator consumer held the stream,
+    which is subtracted from the two figures before it
+  - wall-clock duration
+- Attempts and empty-response retries.
+- The last HTTP status.
+- A closed outcome.
+
+Server-side prefill and decode times are not exposed by these three formats
+and stay unknown. The other gaps listed under Consequences are unchanged.
+
 ### 5. Native backend stays out of the default build
 
 The NCE-006 and later native work (GGML / llama.cpp) lives behind an
