@@ -19,7 +19,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 | `tool` | `CoreTool` contract, fail-closed `Build` factory, `Registry`, a lightweight JSON-Schema validator, and the core tools: **Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash** (default set) plus opt-in **WebFetch** / **WebSearch** (network, permission-gated), **TodoWrite** (stateful planning), **AskUserQuestion** (structured mid-task questions), background-task tools (**TaskOutput/TaskStop/TaskList/Monitor**), and **deferred tools** — schemas withheld from the model to save context, discovered on demand via `SearchExtraTools` and invoked through `ExecuteExtraTool`. |
 | `permission` | The safety boundary: `allow`/`deny`/`ask` decisions, six `PermissionMode`s, allow/deny rules with deny-priority, and the four-stage `Evaluate` pipeline. |
 | `harness` | The loop: `Query` streams `Event`s (`iter.Seq2`), schedules tools (parallel for read-only, serial for mutating), pairs every `tool_use` with a `tool_result` (synthetic on deny/abort), enforces termination reasons, and threads cancellation. `QueryDeps` injects side effects for testing. |
-| `segment` | Opt-in, observation-only context segmentation (NCE-002): splits each final `CompletionRequest` into stable, SHA-256-chained segments (header, tools, system cache regions, messages with atomic tool groups) and reports exact-prefix invalidation between successive requests. `Checkpoints` (NCE-003) drives a provider's optional `llm.Checkpointer` lifecycle on those prefixes. |
+| `segment` | Opt-in, observation-only context segmentation (NCE-002): splits each final `CompletionRequest` into stable, SHA-256-chained segments (header, tools, system cache regions, messages with atomic tool groups) and reports exact-prefix invalidation between successive requests. `Checkpoints` (NCE-003) drives a provider's optional `llm.Checkpointer` lifecycle on those prefixes; `Cache` (NCE-004) keeps several of them per session under a byte budget, TTL and eviction, shared with branches by reference count. |
 | `compaction` | Context-window management: Snip / MicroCompact / Context Collapse / AutoCompact, a circuit breaker, reactive recovery from prompt-too-long, and non-destructive `compact_boundary` summaries. Invoked skills are re-injected verbatim after each boundary so their instructions survive summarization. |
 | `hook` | Eight lifecycle hooks (PreToolUse, PostToolUse, Stop, …) as Go callbacks that can block, rewrite input, inject context, or gate the Stop transition. |
 | `subagent` | An `Agent` tool that delegates to isolated child agents reusing the same loop, with a recursion-depth guard. |
@@ -273,6 +273,42 @@ Set `agentcore.Options.Checkpoints` (or `harness.QueryInput.Checkpoints`) to
 - `OnEvent` reports each step, with the handle only and never content.
 
 It is off by default, and with it off, requests are byte-identical.
+
+### Bounded context cache (opt-in)
+
+`segment.NewCache(provider, segment.CacheOptions{...})` keeps several
+checkpoints for one top-level session and its branches (NCE-004). Pass
+`cache.Session(id)` instead of `segment.NewCheckpoints` as the session's
+driver:
+
+- Before each request it restores the longest cached exact prefix the request
+  extends. After each response it adds the request just served. Older prefixes
+  stay cached until they are evicted.
+- Bounds: `MaxBytes` (required), `MaxEntries` and an idle `TTL` (with an
+  injectable `Now`). Eviction is least recently used among the entries no
+  session holds. A checkpoint that cannot fit is not created. An entry's size
+  is a local estimate: the serialized bytes of the prefix it covers.
+- Keys bind `CacheScope` (tenant, task, policy/schema revision), the session,
+  the complete `llm.ModelIdentity` and the exact segment prefix. Branches do not
+  see each other's entries, and nothing is shared across caches. `SetPolicy` releases every entry of the old
+  revision, and an identity change releases every entry of the old identity.
+- Branch sharing: `Checkpoints.Fork` on a cached driver returns a new session of
+  the same cache that shares the held entry by reference count, with no backend
+  copy. An entry is released when its last holder lets go.
+  `subagent.Config.Checkpoints` forks the parent's driver for every child run
+  and closes the branch when the run ends. With `ShareStatic`, sessions of the
+  cache also share the static prefix (header, tools, system; keyed without the
+  session), so sibling sub-agents with an identical prompt and tool set reuse
+  it. Without it a sub-agent reuses nothing, because its fresh request never
+  extends the parent's prefix.
+- `Session.Close` (or `Checkpoints.Close`) releases the session's entries.
+  `Cache.Close` revokes the cache: it releases every entry, held or not, and
+  makes its drivers inert. `Cache.Stats` reports entries, bytes, hits, misses
+  and releases. `CacheOptions.OnEvent` reports each release and its reason.
+- The cache holds only opaque backend handles. It never holds requests,
+  responses, tool results, permission decisions or hook outcomes. It lives in
+  memory only, and nothing is persisted: a resumed session starts empty and
+  rebuilds from its transcript.
 
 ## llama.cpp server adapter (opt-in, experimental)
 

@@ -45,6 +45,11 @@ type CheckpointEvent struct {
 //
 // Checkpoints is safe for concurrent use. Hold one per session and Close it
 // when the session ends; it never shares handles with another instance.
+//
+// A driver obtained from Cache.Session keeps several checkpoints in that
+// bounded Cache instead of one: Prepare restores the longest cached exact
+// prefix of the request, and Commit adds the request just served to the cache
+// within its budget, keeping older prefixes for reuse until they are evicted.
 type Checkpoints struct {
 	// OnEvent, when non-nil, receives every lifecycle outcome. It is called
 	// with the internal lock held and must not call back into Checkpoints.
@@ -56,6 +61,12 @@ type Checkpoints struct {
 	mu     sync.Mutex
 	held   *llm.Checkpoint
 	closed bool
+
+	// Cache-backed drivers (Cache.Session, NCE-004) keep their handles in
+	// cache instead of held; cur is the entry this session currently holds.
+	cache   *Cache
+	session string
+	cur     *cacheEntry
 }
 
 // NewCheckpoints returns a session-scoped driver for p. When p does not
@@ -112,6 +123,9 @@ func (c *Checkpoints) Prepare(ctx context.Context, seg Segmentation) context.Con
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.cache != nil && !c.closed {
+		return c.prepareCached(ctx, seg)
+	}
 	if c.held == nil || c.closed || c.cp == nil {
 		return ctx
 	}
@@ -139,6 +153,10 @@ func (c *Checkpoints) Commit(ctx context.Context, req llm.CompletionRequest, seg
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
+		return
+	}
+	if c.cache != nil {
+		c.commitCached(ctx, req, seg)
 		return
 	}
 	if c.cp == nil {
@@ -178,6 +196,14 @@ func (c *Checkpoints) Commit(ctx context.Context, req llm.CompletionRequest, seg
 func (c *Checkpoints) Held() (llm.Checkpoint, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.cache != nil {
+		c.cache.mu.Lock()
+		defer c.cache.mu.Unlock()
+		if c.cur == nil || c.cur.dead {
+			return llm.Checkpoint{}, false
+		}
+		return c.cur.cp, true
+	}
 	if c.held == nil {
 		return llm.Checkpoint{}, false
 	}
@@ -189,11 +215,20 @@ func (c *Checkpoints) Held() (llm.Checkpoint, bool) {
 // returns an error wrapping ErrCheckpointUnsupported or ErrCheckpointStale
 // when there is nothing to fork or the backend refuses; the caller then simply
 // starts the branch without a checkpoint.
+//
+// For a driver from Cache.Session (NCE-004) Fork makes no backend call: the
+// branch is a new session of the same Cache (same tenant, task and policy)
+// that shares the held entry by reference count, so it is released only when
+// both sides have let go of it. It fails only when the driver or the cache is
+// closed. Close the branch when it ends.
 func (c *Checkpoints) Fork(ctx context.Context) (*Checkpoints, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cp == nil {
 		return nil, llm.ErrCheckpointUnsupported
+	}
+	if c.cache != nil {
+		return c.forkCached()
 	}
 	if c.held == nil || c.closed {
 		return nil, fmt.Errorf("%w: no checkpoint held", llm.ErrCheckpointStale)
@@ -224,6 +259,9 @@ func (c *Checkpoints) Close() error {
 		return nil
 	}
 	c.closed = true
+	if c.cache != nil {
+		return c.closeCached()
+	}
 	if c.held == nil {
 		return nil
 	}
