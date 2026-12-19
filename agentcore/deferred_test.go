@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"strings"
 	"testing"
 
 	"github.com/mkilijanek/Norma/harness"
@@ -139,5 +140,60 @@ func TestDeferredLockedToolRejected(t *testing.T) {
 	}
 	if len(results) == 0 || !results[0].IsError {
 		t.Fatalf("locked deferred tool should be rejected, got %+v", results)
+	}
+}
+
+// TestDeferredToolSearchOptions proves Options.DeferredToolSearch reaches the
+// auto-added SearchExtraTools: with MaxResults 1, a second match is listed by
+// name only.
+func TestDeferredToolSearchOptions(t *testing.T) {
+	other := tool.Build(tool.Spec{
+		Name:        "echo_twice",
+		Description: "Echoes msg twice.",
+		Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+		Run: func(context.Context, json.RawMessage, *tool.ToolContext) (tool.Result, error) {
+			return tool.Text("x"), nil
+		},
+	})
+	turns := [][]llm.StreamEvent{
+		toolTurn("s1", tool.SearchExtraToolsName, `{"query":"echo"}`),
+		textTurn("done"),
+	}
+	var n int
+	callModel := func(_ context.Context, _ llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+		evs := turns[n]
+		n++
+		return func(yield func(llm.StreamEvent, error) bool) {
+			for _, e := range evs {
+				if !yield(e, nil) {
+					return
+				}
+			}
+		}
+	}
+	sess := NewSession(Options{
+		SystemPrompt:       []string{"sys"},
+		Tools:              []tool.CoreTool{deferredEcho(), other},
+		DeferredTools:      []string{"echo", "echo_twice"},
+		DeferredToolSearch: tool.SearchExtraToolsOptions{MaxResults: 1},
+		PermissionMode:     permission.ModeBypass,
+		Deps:               harness.QueryDeps{CallModel: callModel},
+	})
+	var results []llm.ContentBlock
+	for ev, err := range sess.Prompt(context.Background(), "find echo") {
+		if err != nil {
+			t.Fatalf("err: %v", err)
+		}
+		if ev.Kind == harness.KindToolResult {
+			results = append(results, *ev.ToolResult)
+		}
+	}
+	if len(results) == 0 || results[0].IsError {
+		t.Fatalf("search failed: %+v", results)
+	}
+	txt := results[0].Content[0].Text
+	if !strings.Contains(txt, "## echo\n") || strings.Contains(txt, "## echo_twice") ||
+		!strings.Contains(txt, "names only") || !strings.Contains(txt, "\necho_twice\n") {
+		t.Fatalf("search options not applied:\n%s", txt)
 	}
 }

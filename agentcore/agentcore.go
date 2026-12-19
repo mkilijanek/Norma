@@ -57,6 +57,9 @@ type Options struct {
 	// DeferredTools unlocked. Hosts doing skill-gated disclosure pass their own set
 	// (seeded with the globally-available subset) and Add() to it when a skill loads.
 	UnlockSet *tool.UnlockSet
+	// DeferredToolSearch bounds what the auto-added SearchExtraTools returns per
+	// call (see tool.SearchExtraToolsOptions). Zero value = unbounded.
+	DeferredToolSearch tool.SearchExtraToolsOptions
 
 	// Permission policy.
 	CanUseTool      permission.CanUseTool
@@ -476,7 +479,7 @@ func newSession(opts Options) (*Session, error) {
 		if s.unlock == nil {
 			s.unlock = tool.NewUnlockSet(opts.DeferredTools...)
 		}
-		s.registry.Add(tool.NewSearchExtraTools(s.registry, opts.DeferredTools))
+		s.registry.Add(tool.NewSearchExtraToolsWithOptions(s.registry, opts.DeferredTools, opts.DeferredToolSearch))
 		s.registry.Add(tool.NewExecuteExtraTool(s.registry, s.unlock))
 	}
 	if opts.Transcript != nil {
