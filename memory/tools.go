@@ -56,7 +56,7 @@ func RecordTool(s *Store) tool.CoreTool {
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"name":        map[string]any{"type": "string", "description": "Short title for the memory."},
+				"name":        map[string]any{"type": "string", "description": "Short title for the memory (needs an ASCII letter or digit). Reusing a stored name updates that memory; a different name that maps to the same file is rejected."},
 				"description": map[string]any{"type": "string", "description": "One-line summary."},
 				"type":        map[string]any{"type": "string", "description": "user | feedback | project | reference"},
 				"content":     map[string]any{"type": "string", "description": "The fact to remember (markdown)."},
