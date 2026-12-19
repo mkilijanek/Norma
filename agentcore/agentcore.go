@@ -337,6 +337,7 @@ type Session struct {
 	sessionID  string
 	store      *transcript.Store
 	writer     *transcript.Writer
+	recovery   transcript.LoadReport // what the last Resume recovered
 	tasks      *tool.Manager
 	requireRes bool            // effective required resource enforcement (option or env)
 	initErr    error           // construction error, reported by Prompt (see NewSession)
@@ -516,11 +517,16 @@ func (s *Session) UnlockSet() *tool.UnlockSet { return s.unlock }
 // Resume reloads a prior conversation from the transcript store, rebuilding the
 // message history and cumulative usage so the next Prompt continues it. Requires
 // Options.Transcript to be set. Subsequent messages append to the same file.
+//
+// An interrupted final record (e.g. a crash mid-append) is dropped and
+// truncated from the file so new records start on a clean line; the records
+// before it are restored. ResumeRecovery reports whether that happened.
+// Corruption anywhere else fails Resume with transcript.ErrCorruptRecord.
 func (s *Session) Resume(sessionID string) error {
 	if s.store == nil {
 		return errors.New("agentcore: Resume requires Options.Transcript")
 	}
-	recs, err := s.store.Load(s.store.MainPath(sessionID))
+	recs, rep, err := s.store.Recover(s.store.MainPath(sessionID))
 	if err != nil {
 		return err
 	}
@@ -528,9 +534,15 @@ func (s *Session) Resume(sessionID string) error {
 	s.messages = cleanResumed(msgs)
 	s.usage = usage
 	s.sessionID = sessionID
+	s.recovery = rep
 	s.writer = s.store.ResumeWriter(sessionID, transcript.LastUUID(recs))
 	return nil
 }
+
+// ResumeRecovery reports what the most recent successful Resume recovered from
+// the transcript file, such as an interrupted final record that was dropped
+// (TruncatedTail). It is the zero value before any Resume.
+func (s *Session) ResumeRecovery() transcript.LoadReport { return s.recovery }
 
 // cleanResumed drops trailing assistant tool calls whose results were never
 // persisted — a crash mid-tool would otherwise leave a dangling tool_use that
