@@ -53,6 +53,11 @@ type Config struct {
 	ToolOutputDir           string
 	MaxToolOutputChars      int
 	UntrustedOutputBoundary bool
+	// OnOutcome, when non-nil, receives the structured outcome of every worker
+	// run, both RunParallel's and those the coordinator model starts through
+	// AgentTool (see subagent.Config.OnOutcome). It must be safe for concurrent
+	// use. Nil, the default, changes nothing.
+	OnOutcome func(subagent.Outcome)
 }
 
 func (c *Config) workerPrompt() []string {
@@ -88,6 +93,7 @@ func (c *Config) subagentConfig() subagent.Config {
 		ToolOutputDir:           c.ToolOutputDir,
 		MaxToolOutputChars:      c.MaxToolOutputChars,
 		UntrustedOutputBoundary: c.UntrustedOutputBoundary,
+		OnOutcome:               c.OnOutcome,
 		Agents: map[string]subagent.Definition{
 			"worker": {
 				Description:    "Executes a research, implementation, or verification task autonomously and reports back.",
@@ -123,12 +129,20 @@ func (c *Config) SystemSegment() string {
 // Result is the outcome of one programmatic worker run.
 type Result struct {
 	Task   string
-	Output string
+	Output string // the worker's full final text
 	Err    error
+	// Outcome is the worker's structured outcome: a unique run id, its status
+	// and terminal reason, token usage and turns. Outcome.Status tells a
+	// completed task from a budget stop, a timeout, a cancellation of ctx
+	// (subagent.StatusCanceled) or a failure; Err alone does not, since it is
+	// nil for a budget stop.
+	Outcome subagent.Outcome
 }
 
 // RunParallel fans tasks out to workers concurrently (bounded by MaxParallel)
-// and returns results in task order.
+// and returns results in task order. Each worker's usage is its own: summing
+// Outcome.Usage across results gives the workers' total without counting any
+// token twice.
 func (c *Config) RunParallel(ctx context.Context, tasks []string) []Result {
 	cfg := c.subagentConfig()
 	results := make([]Result, len(tasks))
@@ -144,8 +158,18 @@ func (c *Config) RunParallel(ctx context.Context, tasks []string) []Result {
 		go func(i int, task string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			out, err := subagent.Run(ctx, cfg, "worker", task, c.WorkingDir)
-			results[i] = Result{Task: task, Output: out, Err: err}
+			// Capture this worker's outcome through a per-run copy of the config,
+			// still forwarding it to the host's OnOutcome.
+			var outcome subagent.Outcome
+			wcfg := cfg
+			wcfg.OnOutcome = func(o subagent.Outcome) {
+				outcome = o
+				if c.OnOutcome != nil {
+					c.OnOutcome(o)
+				}
+			}
+			out, err := subagent.Run(ctx, wcfg, "worker", task, c.WorkingDir)
+			results[i] = Result{Task: task, Output: out, Err: err, Outcome: outcome}
 		}(i, task)
 	}
 	wg.Wait()

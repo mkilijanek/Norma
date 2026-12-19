@@ -8,7 +8,9 @@ package subagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/mkilijanek/Norma/harness"
 	"github.com/mkilijanek/Norma/llm"
@@ -62,6 +64,12 @@ type Config struct {
 	ToolOutputDir           string
 	MaxToolOutputChars      int
 	UntrustedOutputBoundary bool
+	// OnOutcome, when non-nil, receives the structured Outcome of every child
+	// run, including runs started by the model through the Agent tool, whose
+	// tool result carries only the final text. It is called synchronously on
+	// the goroutine that ran the child, so it must be safe for concurrent use
+	// when children run in parallel. Nil, the default, changes nothing.
+	OnOutcome func(Outcome)
 }
 
 type ctxKey int
@@ -112,9 +120,9 @@ func NewTool(cfg Config) tool.CoreTool {
 			if !ok {
 				return tool.Errorf(fmt.Sprintf("Error: unknown agent_type %q", in.AgentType)), nil
 			}
-			text, err := run(ctx, cfg, def, in.AgentType, in.Prompt, tc.WorkingDir)
-			if err != nil {
-				return tool.Errorf("Error: subagent failed: " + err.Error()), nil
+			o, text := run(ctx, cfg, def, in.AgentType, in.Prompt, tc.WorkingDir)
+			if o.Err != nil {
+				return tool.Errorf("Error: subagent failed: " + o.Err.Error()), nil
 			}
 			return tool.Text(text), nil
 		},
@@ -124,16 +132,25 @@ func NewTool(cfg Config) tool.CoreTool {
 // Run executes the named agent from cfg.Agents to completion and returns its
 // final text. It is the programmatic entry point (the Agent tool uses the same
 // machinery); callers like the coordinator use it to fan out work directly.
+// Run returns a nil error when the child stopped at a budget (for example
+// max turns) without a final answer; use RunOutcome to tell such a stop from
+// a completed run.
 func Run(ctx context.Context, cfg Config, agentType, prompt, workDir string) (string, error) {
 	def, ok := cfg.Agents[agentType]
 	if !ok {
 		return "", fmt.Errorf("subagent: unknown agent_type %q", agentType)
 	}
-	return run(ctx, cfg, def, agentType, prompt, workDir)
+	o, final := run(ctx, cfg, def, agentType, prompt, workDir)
+	return final, o.Err
 }
 
-// run executes a subagent to completion and returns its final text.
-func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, workDir string) (string, error) {
+// run executes a subagent to completion. It returns the structured Outcome and,
+// separately, the child's full final text, which Run and the Agent tool return
+// unchanged (Outcome.Text is bounded). When cfg.OnOutcome is set it receives
+// the Outcome before run returns.
+func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, workDir string) (Outcome, string) {
+	start := time.Now()
+	o := Outcome{ID: transcript.NewAgentID(), AgentType: agentType}
 	if cfg.Hooks != nil {
 		if hs, ok := cfg.Hooks.(interface {
 			FireSubagentStart(context.Context, string)
@@ -172,22 +189,35 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 		if parentSID == "" {
 			parentSID = transcript.NewSessionID()
 		}
-		w := cfg.Transcript.NewWriter(parentSID, transcript.NewAgentID())
+		w := cfg.Transcript.NewWriter(parentSID, o.ID)
 		w.RecordMessage(seed, llm.Usage{})
 		in.Recorder = w
 	}
 	var final string
-	var rerr error
+	var term *harness.Terminal
 	for ev, err := range harness.Query(childCtx, in, harness.QueryDeps{}) {
 		if err != nil {
-			return "", err
+			o.Err = err
+			break
 		}
 		if ev.Kind == harness.KindResult && ev.Terminal != nil {
-			final = ev.Terminal.Text
-			rerr = ev.Terminal.Err
+			term = ev.Terminal
 		}
 	}
-	return final, rerr
+	if o.Err == nil && term != nil {
+		final = term.Text
+		o.Reason, o.Err, o.Usage, o.Turns = term.Reason, term.Err, term.Usage, term.Turns
+	}
+	if o.Err == nil && term == nil {
+		o.Err = errors.New("subagent: run ended without a terminal result")
+	}
+	o.Status = classify(o.Reason, o.Err)
+	o.Text, o.TextTruncated = boundText(final, MaxOutcomeTextBytes)
+	o.Duration = time.Since(start)
+	if cfg.OnOutcome != nil {
+		cfg.OnOutcome(o)
+	}
+	return o, final
 }
 
 // filterTools returns a registry with only the named tools (all if names empty).

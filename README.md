@@ -211,6 +211,30 @@ and is not retried. When a stream fails, the harness drops the whole assistant
 turn: a tool call whose arguments were still streaming is neither reported nor
 run.
 
+## Subagent outcomes
+
+`subagent.Run` returns only the final text and error, and its error is nil when
+a child stops at its turn budget. `subagent.RunOutcome` returns a
+`subagent.Outcome` instead:
+
+- `ID`: a unique id per run; with `Config.Transcript` set it is also the id of
+  the run's sidechain transcript.
+- `Status`: `completed`, `max_turns`, `timeout` (a run budget or a context
+  deadline), `canceled`, `stopped` (a hook) or `failed`, plus the loop's raw
+  `Reason`, `Err`, `Turns` and `Duration`. Only `completed` means the task
+  finished; treat any other value, including ones added later, as not completed.
+- `Usage`: the child's own tokens. The parent loop never adds them to its own
+  usage, so parent plus child totals are not double counted.
+- `Text`: the final answer, cut to `subagent.MaxOutcomeTextBytes`
+  (`TextTruncated` is set). The transcript is not included.
+
+`subagent.Config.OnOutcome` (and `coordinator.Config.OnOutcome`) receives the
+outcome of every child run, including those the model starts through the
+`Agent` tool, whose tool result is unchanged. `coordinator.Result.Outcome`
+carries each `RunParallel` worker's outcome, in task order; a canceled context
+shows as `canceled`, not `failed`. `Run`, `Result.Output` and `Result.Err` are
+unchanged.
+
 ## NOA summaries and skill arguments
 
 - NOA summary messages carry their data as JSON under a header the SDK owns;
