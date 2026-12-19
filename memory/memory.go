@@ -6,13 +6,16 @@
 package memory
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Type classifies a memory.
@@ -54,6 +57,44 @@ func slug(name string) string {
 	return strings.Trim(s, "-")
 }
 
+// ErrInvalidName is returned (wrapped) for a memory name that cannot identify
+// a record: empty, containing control characters such as a newline, without
+// any ASCII letter or digit, or one that would map onto the MEMORY.md index.
+var ErrInvalidName = errors.New("memory: invalid name")
+
+// ErrNameCollision is returned (wrapped) when a name maps to the file of a
+// memory stored under a different name. Save refuses to overwrite that record
+// and Read refuses to return it.
+var ErrNameCollision = errors.New("memory: name collides with an existing memory")
+
+// identify validates a memory name and returns its canonical form (surrounding
+// whitespace trimmed, as the frontmatter stores it) and its file slug.
+//
+// The file of a memory is the ASCII slug of its name: lower-cased, every run of
+// characters outside [a-z0-9] replaced by "-". This is unchanged, so existing
+// memories keep resolving to the same files. Because the slug is lossy
+// ("C++" and "C#" are both "c"), the name stored in the file's frontmatter is
+// the record's identity, and Save/Read compare against it.
+func identify(name string) (canonical, id string, err error) {
+	canonical = strings.TrimSpace(name)
+	if canonical == "" {
+		return "", "", fmt.Errorf("%w: name is required", ErrInvalidName)
+	}
+	for _, r := range canonical {
+		if unicode.IsControl(r) {
+			return "", "", fmt.Errorf("%w: name %q contains a control character", ErrInvalidName, canonical)
+		}
+	}
+	id = slug(canonical)
+	if id == "" {
+		return "", "", fmt.Errorf("%w: name %q needs at least one ASCII letter or digit", ErrInvalidName, canonical)
+	}
+	if id == strings.ToLower(strings.TrimSuffix(indexFile, ".md")) {
+		return "", "", fmt.Errorf("%w: name %q is reserved for the %s index", ErrInvalidName, canonical, indexFile)
+	}
+	return canonical, id, nil
+}
+
 // Scan reads every memory file (excluding the index), newest first.
 func (s *Store) Scan() ([]Memory, error) {
 	entries, err := os.ReadDir(s.Dir)
@@ -77,10 +118,23 @@ func (s *Store) Scan() ([]Memory, error) {
 	return out, nil
 }
 
-// Read returns the memory with the given name (or its slug).
+// Read returns the memory with the given name (or its slug). A name whose
+// slug points at a memory stored under a different name is not that memory:
+// Read returns an error wrapping both ErrNameCollision and fs.ErrNotExist.
 func (s *Store) Read(name string) (Memory, error) {
-	p := filepath.Join(s.Dir, slug(name)+".md")
-	return s.readFile(p)
+	canonical, id, err := identify(name)
+	if err != nil {
+		return Memory{}, err
+	}
+	m, err := s.readFile(filepath.Join(s.Dir, id+".md"))
+	if err != nil {
+		return Memory{}, err
+	}
+	if canonical != id && m.Name != canonical {
+		return Memory{}, fmt.Errorf("%w: %q maps to %s.md, which holds memory %q: %w",
+			ErrNameCollision, canonical, id, m.Name, fs.ErrNotExist)
+	}
+	return m, nil
 }
 
 func (s *Store) readFile(path string) (Memory, error) {
@@ -100,14 +154,33 @@ func (s *Store) readFile(path string) (Memory, error) {
 }
 
 // Save writes a memory file and rebuilds the MEMORY.md index.
+//
+// Saving under the name of an existing memory updates it. The name is trimmed
+// of surrounding whitespace; an invalid name fails with ErrInvalidName (see
+// identify for the rules), and a name whose file already holds a memory with a
+// different name (for example "C#" when "C++" is stored, or "foo-bar" when
+// "Foo Bar" is) fails with ErrNameCollision and leaves that memory untouched.
+// A file without a frontmatter name is identified by its base name.
 func (s *Store) Save(m Memory) error {
+	canonical, id, err := identify(m.Name)
+	if err != nil {
+		return err
+	}
+	m.Name = canonical
 	if err := s.ensure(); err != nil {
 		return err
 	}
-	if m.Name == "" {
-		return fmt.Errorf("memory: name is required")
+	path := filepath.Join(s.Dir, id+".md")
+	existing, err := s.readFile(path)
+	switch {
+	case err == nil:
+		if existing.Name != canonical {
+			return fmt.Errorf("%w: %q maps to %s.md, which holds memory %q; save under that exact name to update it, or choose a distinct name",
+				ErrNameCollision, canonical, id, existing.Name)
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
 	}
-	path := filepath.Join(s.Dir, slug(m.Name)+".md")
 	if err := os.WriteFile(path, []byte(renderFrontmatter(m)), 0o600); err != nil {
 		return err
 	}
@@ -136,7 +209,7 @@ func (s *Store) buildIndex() string {
 		return b.String()
 	}
 	for _, m := range mems {
-		fmt.Fprintf(&b, "- [%s](%s.md) — %s\n", m.Name, slug(m.Name), m.Description)
+		fmt.Fprintf(&b, "- [%s](%s) — %s\n", m.Name, filepath.Base(m.Path), m.Description)
 	}
 	return b.String()
 }
@@ -176,13 +249,19 @@ func parseFrontmatter(s string) Memory {
 	return m
 }
 
+// oneLine keeps a frontmatter value on its line: line breaks become spaces,
+// so a description or type cannot add fields (such as a second name).
+func oneLine(v string) string {
+	return strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(v))
+}
+
 func renderFrontmatter(m Memory) string {
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "name: %s\n", m.Name)
-	fmt.Fprintf(&b, "description: %s\n", m.Description)
-	if m.Type != "" {
-		fmt.Fprintf(&b, "type: %s\n", m.Type)
+	fmt.Fprintf(&b, "description: %s\n", oneLine(m.Description))
+	if t := oneLine(string(m.Type)); t != "" {
+		fmt.Fprintf(&b, "type: %s\n", t)
 	}
 	b.WriteString("---\n\n")
 	b.WriteString(strings.TrimRight(m.Content, "\n"))
