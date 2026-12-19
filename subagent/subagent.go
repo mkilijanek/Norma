@@ -15,6 +15,7 @@ import (
 	"github.com/mkilijanek/Norma/harness"
 	"github.com/mkilijanek/Norma/llm"
 	"github.com/mkilijanek/Norma/permission"
+	"github.com/mkilijanek/Norma/segment"
 	"github.com/mkilijanek/Norma/tool"
 	"github.com/mkilijanek/Norma/transcript"
 )
@@ -81,6 +82,19 @@ type Config struct {
 	// default, adds no limit, though budgets inherited through the context
 	// still apply.
 	Budget *Budget
+	// Checkpoints, when non-nil, is the parent session's checkpoint driver
+	// (built for the same Provider). Every child run that is admitted gets a
+	// branch of it (segment.Checkpoints.Fork) as its own
+	// harness.QueryInput.Checkpoints, closed when the run ends. With a driver
+	// from segment.Cache.Session the branch is a new session of the same
+	// cache: it shares the parent's held entry by reference count and, with
+	// CacheOptions.ShareStatic, the static prefix (identical system prompt and
+	// tool schemas) of earlier children. With a plain segment.NewCheckpoints
+	// driver the branch is a backend ForkCheckpoint of the parent's handle,
+	// which the child's first request (a different prefix) releases as stale.
+	// A fork that fails starts the child without checkpoints. Requests are unchanged either way. Nil, the
+	// default, changes nothing.
+	Checkpoints *segment.Checkpoints
 }
 
 type ctxKey int
@@ -210,6 +224,12 @@ func run(ctx context.Context, cfg Config, def Definition, agentType, prompt, wor
 		RequireResources:        cfg.RequireResources,
 		CanUseTool:              cfg.CanUseTool,
 		Hooks:                   cfg.Hooks,
+	}
+	if cfg.Checkpoints != nil {
+		if br, err := cfg.Checkpoints.Fork(ctx); err == nil {
+			in.Checkpoints = br
+			defer br.Close() // the branch never outlives the child run
+		}
 	}
 	// Persist this run to its own sidechain under the parent session.
 	if cfg.Transcript != nil {

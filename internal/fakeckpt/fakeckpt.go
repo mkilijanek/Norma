@@ -33,6 +33,10 @@ type Call struct {
 	// Reused is the number of leading messages the backend proved identical
 	// to the checkpoint's covered prefix (0 = full prefill).
 	Reused int
+	// Matched reports that the carried checkpoint was live and its covered
+	// prefix (system, tools and Reused messages) proved identical, including
+	// a checkpoint covering no messages.
+	Matched bool
 }
 
 type state struct {
@@ -217,18 +221,25 @@ func (b *Backend) record(ctx context.Context, req llm.CompletionRequest) int {
 	c.Checkpoint, c.HadCheckpoint = llm.CheckpointFromContext(ctx)
 	if c.HadCheckpoint {
 		if st, err := b.check(c.Checkpoint); err == nil && st.messages <= len(req.Messages) && st.prefix == prefixKey(req, st.messages) {
-			c.Reused = st.messages
+			c.Reused, c.Matched = st.messages, true
 		}
 	}
 	b.calls = append(b.calls, c)
 	return len(b.calls) - 1
 }
 
-// Stream replays Script for this call.
+// Stream replays Script for this call. Like a real provider, a call whose
+// ctx is already done is recorded but fails with ctx.Err() instead of
+// streaming (otherwise a cancelled turn's scripted tool calls could race the
+// harness's cancellation check).
 func (b *Backend) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	n := b.record(ctx, req)
 	evs := b.Script(n, req)
 	return func(yield func(llm.StreamEvent, error) bool) {
+		if err := ctx.Err(); err != nil {
+			yield(llm.StreamEvent{}, err)
+			return
+		}
 		for _, ev := range evs {
 			if !yield(ev, nil) {
 				return
@@ -237,9 +248,13 @@ func (b *Backend) Stream(ctx context.Context, req llm.CompletionRequest) iter.Se
 	}
 }
 
-// Complete assembles Script's events into one message.
+// Complete assembles Script's events into one message (ctx.Err() when ctx
+// is already done, as for Stream).
 func (b *Backend) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	n := b.record(ctx, req)
+	if err := ctx.Err(); err != nil {
+		return llm.Message{}, "", llm.Usage{}, err
+	}
 	acc := llm.NewAccumulator()
 	stop := ""
 	for _, ev := range b.Script(n, req) {

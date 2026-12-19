@@ -121,8 +121,9 @@ type Options struct {
 	// Checkpoints, when non-nil, drives the provider's optional checkpoint
 	// lifecycle for every model request of the session (see
 	// harness.QueryInput.Checkpoints and segment.Checkpoints). Build it with
-	// segment.NewCheckpoints for the same Provider. Session.Close closes it,
-	// releasing the held checkpoint. Requests are unchanged. Nil = off.
+	// segment.NewCheckpoints, or with segment.Cache.Session for a bounded
+	// multi-checkpoint cache, for the same Provider. Session.Close closes it,
+	// releasing what the session holds. Requests are unchanged. Nil = off.
 	Checkpoints *segment.Checkpoints
 
 	// OnWarn, when set, receives configuration warnings raised while building the
