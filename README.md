@@ -16,7 +16,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 |---|---|
 | `llm` | Vendor-neutral message model (`Message`/`ContentBlock`/`StreamEvent`) + `Provider` interface. `NewProvider(Config{Format})` builds an **Anthropic** or **OpenAI** adapter; both stream and support tool calls, normalized to one event type. |
 | `llm/llamaserver` | Opt-in, experimental (NCE-006) `llm.Provider` for an external, host-managed llama.cpp `llama-server`, with honest capability and identity reports and slot-file checkpoints. Pure Go, no dependency. See [llama.cpp server adapter](#llamacpp-server-adapter-opt-in-experimental). |
-| `llm/llamaserver/hostplan` | Opt-in, experimental host-side planning for that server (NCE-007+): a RAM/VRAM budget accountant with a typed over-budget error, a KV cache size formula, a trace-driven MoE expert cache simulator with per-block expert placement flags, and declared CPU/GPU/hybrid offload plans rendered as `llama-server` flags. It never launches processes or touches devices, and its numbers come from declared inputs. See [llama.cpp host planning](#llamacpp-host-planning-opt-in-experimental). |
+| `llm/llamaserver/hostplan` | Opt-in, experimental host-side planning for that server (NCE-007+): a RAM/VRAM budget accountant with a typed over-budget error, a KV cache size formula, a trace-driven MoE expert cache simulator with per-block expert placement flags, declared CPU/GPU/hybrid offload plans rendered as `llama-server` flags, and read-only sysfs topology discovery with NUMA placement and per-device budgets. It never launches processes or touches devices, and its numbers come from declared inputs. See [llama.cpp host planning](#llamacpp-host-planning-opt-in-experimental). |
 | `tool` | `CoreTool` contract, fail-closed `Build` factory, `Registry`, a lightweight JSON-Schema validator, and the core tools: **Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash** (default set) plus opt-in **WebFetch** / **WebSearch** (network, permission-gated), **TodoWrite** (stateful planning), **AskUserQuestion** (structured mid-task questions), background-task tools (**TaskOutput/TaskStop/TaskList/Monitor**), and **deferred tools** — schemas withheld from the model to save context, discovered on demand via `SearchExtraTools` and invoked through `ExecuteExtraTool`. |
 | `permission` | The safety boundary: `allow`/`deny`/`ask` decisions, six `PermissionMode`s, allow/deny rules with deny-priority, and the four-stage `Evaluate` pipeline. |
 | `harness` | The loop: `Query` streams `Event`s (`iter.Seq2`), schedules tools (parallel for read-only, serial for mutating), pairs every `tool_use` with a `tool_result` (synthetic on deny/abort), enforces termination reasons, and threads cancellation. `QueryDeps` injects side effects for testing. |
@@ -424,6 +424,29 @@ concurrent use.
   - Which individual operations llama.cpp's scheduler runs on the CPU is decided inside the server and cannot be seen or controlled through `llama-server`, so only whole-plan fallback is declared.
 - **Device failures** reach the adapter as an error answer or a broken stream. Either fails the request: nothing is retried on another device. The slot and checkpoint file are returned.
   - A stream that ends without a finish reason fails with `llamaserver.ErrIncompleteStream` rather than counting as a complete answer. This covers an SSE `error` frame, which the built-in OpenAI-compatible parser ignores.
+- **Topology and NUMA (NCE-010).** `hostplan.ReadTopology(os.DirFS("/"))` reads NUMA nodes (CPU lists, per-node `MemTotal`), PCI functions (class, vendor and device ids, `numa_node`, `local_cpulist`, link speed and width) and `/proc/meminfo`.
+  - Reads are read-only and bounded: 64 KiB per file, 1024 nodes, 4096 PCI devices and 65536 CPUs per list. It runs no command (no `nvidia-smi`, no `lspci`). Missing or malformed values are unknown, never guessed.
+  - `Topology.GPUs()` lists display-class devices in PCI address order.
+  - `Topology.PlanNUMA([]GPUBinding{{Device: "CUDA0", Address: "0000:3b:00.0"}})` is deterministic:
+    - fewer than two nodes with CPUs: no binding;
+    - all bound GPUs on one node with CPUs: that node (`Local`);
+    - otherwise: the lowest node with CPUs, not `Local`.
+  - `NUMAPlan.Prefix()` and `Args()` give `numactl --cpunodebind=N --membind=N` and `--numa numactl` for the host to use.
+  - `Topology.BudgetDevices(ramWorkspace, vram...)` returns one RAM device per NUMA node with more memory than the workspace (or one `ram`) plus the host-declared VRAM devices, ready for `NewBudget`.
+  - sysfs reports neither NVIDIA VRAM size, peer access, nor which CUDA/Vulkan index a PCI address gets. VRAM sizes and the device-name-to-address binding come from the host; for CUDA, `CUDA_DEVICE_ORDER=PCI_BUS_ID` makes the index follow the address order. GPUs are never pooled and peer access is never assumed.
+
+Support matrix (nothing below has been measured; "planned" means flags and estimates exist but no run has verified them):
+
+| Path | Status |
+|---|---|
+| CPU only (`--device none`) | planned; no pinned-build run yet |
+| One CUDA GPU, full or hybrid offload | planned; the target hardware (Quadro P600 now, GTX 1080 later) has not been run |
+| Several GPUs, `--split-mode layer` | flags and memory estimate only; no multi-GPU hardware run |
+| Several GPUs, `--split-mode row` | flags only; memory estimate not modelled |
+| MoE expert offload (`--n-cpu-moe`, `--override-tensor`) | flags and synthetic simulation only; no real trace or model run |
+| Vulkan, SYCL, ROCm device names | accepted as names; never run |
+| NUMA binding through `numactl` | discovery tested on synthetic sysfs fixtures; binding never run |
+| Pooled VRAM, GPU peer access, per-op CPU fallback control | not supported |
 
 ## Streaming size limits
 

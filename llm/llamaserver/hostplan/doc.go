@@ -24,6 +24,12 @@
 //     checks it, Args renders llama-server flags, Memory estimates per-device
 //     bytes for a Budget, and Resolve falls back to the CPU only when the plan
 //     declares FallbackCPU.
+//   - ReadTopology reads NUMA nodes, PCI devices and memory totals from
+//     sysfs/procfs through an fs.FS (bounded, read-only, no commands).
+//     PlanNUMA picks a NUMA node for a server deterministically, and
+//     BudgetDevices turns the topology plus host-declared VRAM into
+//     per-device Budget devices. GPUs are never pooled and peer access is
+//     never assumed.
 //
 // Every number this package produces is derived from host-declared inputs.
 // Nothing in it has been measured on real hardware or checked against a
