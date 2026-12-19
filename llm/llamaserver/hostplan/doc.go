@@ -19,6 +19,11 @@
 //     uses. PlanExpertOffload and ExpertOverrideArgs turn a VRAM budget into
 //     llama-server's per-block expert placement flags (--n-cpu-moe,
 //     --override-tensor).
+//   - OffloadPlan is a declared CPU, GPU or hybrid placement (devices, offloaded
+//     blocks, split, KV cache location, context and cache types). Validate
+//     checks it, Args renders llama-server flags, Memory estimates per-device
+//     bytes for a Budget, and Resolve falls back to the CPU only when the plan
+//     declares FallbackCPU.
 //
 // Every number this package produces is derived from host-declared inputs.
 // Nothing in it has been measured on real hardware or checked against a
