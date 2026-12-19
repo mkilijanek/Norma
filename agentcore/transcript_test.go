@@ -2,8 +2,10 @@ package agentcore
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -179,5 +181,76 @@ func TestResumeRestoresCompactedView(t *testing.T) {
 	}
 	if !strings.Contains(api[0].Text(), "DIGEST") || api[1].Text() != "q2" {
 		t.Fatalf("API view = %q,%q; want summary then tail", api[0].Text(), api[1].Text())
+	}
+}
+
+// TestResumeRecoversInterruptedFinalRecord simulates a crash mid-append: the
+// transcript ends in a torn record. Resume keeps the valid history, reports the
+// dropped tail via ResumeRecovery, and repairs the file so the continued
+// conversation stays loadable.
+func TestResumeRecoversInterruptedFinalRecord(t *testing.T) {
+	store := transcript.NewStore(t.TempDir())
+	sid := transcript.NewSessionID()
+	w := store.NewWriter(sid, "")
+	w.RecordMessage(llm.UserText("q1"), llm.Usage{})
+	w.RecordMessage(llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("a1")}}, llm.Usage{})
+	if err := w.Err(); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	torn := `{"uuid":"x","type":"message","message":{"role":"user","con`
+	f, err := os.OpenFile(store.MainPath(sid), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(torn); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	srv := textServer(t, "a2")
+	defer srv.Close()
+	prov, _ := llm.NewProvider(llm.Config{Format: llm.FormatAnthropic, BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	s := NewSession(Options{
+		Provider:       prov,
+		SystemPrompt:   []string{"test"},
+		Tools:          []tool.CoreTool{},
+		PermissionMode: permission.ModeBypass,
+		Transcript:     store,
+	})
+	if got := s.ResumeRecovery(); got != (transcript.LoadReport{}) {
+		t.Fatalf("ResumeRecovery before Resume = %+v, want zero", got)
+	}
+	if err := s.Resume(sid); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	rep := s.ResumeRecovery()
+	if !rep.TruncatedTail || rep.DroppedBytes != int64(len(torn)) {
+		t.Fatalf("ResumeRecovery = %+v, want truncated tail of %d bytes", rep, len(torn))
+	}
+	if len(s.Messages()) != 2 || s.Messages()[1].Text() != "a1" {
+		t.Fatalf("resumed messages = %+v", s.Messages())
+	}
+
+	drainPrompt(t, s, "q2")
+	recs, rep2, err := store.LoadWithReport(store.MainPath(sid))
+	if err != nil || rep2.TruncatedTail {
+		t.Fatalf("reload after continue: rep=%+v err=%v", rep2, err)
+	}
+	if len(recs) != 4 || recs[2].ParentUUID != recs[1].UUID {
+		t.Fatalf("records after continue = %d or chain broken", len(recs))
+	}
+}
+
+// Interior corruption is not silently skipped: Resume fails.
+func TestResumeRejectsInteriorCorruption(t *testing.T) {
+	store := transcript.NewStore(t.TempDir())
+	sid := transcript.NewSessionID()
+	if err := os.WriteFile(store.MainPath(sid), []byte("{bad\n{\"type\":\"message\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession(Options{Tools: []tool.CoreTool{}, Transcript: store})
+	defer s.Close()
+	if err := s.Resume(sid); !errors.Is(err, transcript.ErrCorruptRecord) {
+		t.Fatalf("Resume err = %v, want ErrCorruptRecord", err)
 	}
 }
