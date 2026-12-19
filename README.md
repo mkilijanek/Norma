@@ -649,9 +649,28 @@ Authoring checklist for tools a small model must pick correctly:
   is safe: `Build`'s defaults are fail-closed.
 
 `internal/toolfixtures` holds a clean reference toolset, an ambiguous toolset
-whose lint diagnostics are pinned, and scripted selection cases
-(`testdata/selection.json`) replayed offline through `harness.Query`. No live
-model is called.
+whose lint diagnostics are pinned, and selection cases
+(`testdata/selection.json`). Each case runs as an `eval.Task` (see Agent
+evaluation): an `eval.ScriptedProvider` replays the case's scripted call
+through `harness.Query`, and the grader checks that the model called only the
+wanted tool, that the tool is registered, and that its input passes the
+schema. Wrong, invented and mistyped calls are graded as failures, not
+infrastructure errors, and the failing assertion names the defect. `go test`
+makes no live model call.
+
+The same tasks can measure a real (for example 2B) model, but only when the
+host opts in explicitly. `TestLiveSelectionEval` is skipped unless
+`NORMA_LIVE_TOOL_EVAL=1` and both `NORMA_LIVE_BASE_URL` (OpenAI-compatible
+endpoint) and `NORMA_LIVE_MODEL` are set. `NORMA_LIVE_API_KEY` is optional,
+and `NORMA_LIVE_TOOL_EVAL_TRIALS` sets the trials per prompt (default 3). The
+test logs the pass rate and never fails on the score (only when every trial
+errored, so nothing was measured). CI does not set these
+variables:
+
+```sh
+NORMA_LIVE_TOOL_EVAL=1 NORMA_LIVE_BASE_URL=http://localhost:11434/v1 \
+NORMA_LIVE_MODEL=<model> go test -run TestLiveSelectionEval -v ./internal/toolfixtures/
+```
 
 ## Agent evaluation
 

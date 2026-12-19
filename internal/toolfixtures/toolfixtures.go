@@ -13,8 +13,11 @@
 //
 // The tools are pure and deterministic. They keep Build's fail-closed
 // defaults: not read-only, not concurrency-safe, and approval required.
-// SelectionCase and Check replay a scripted tool call against a registry, so
-// selection outcomes can be checked offline, with no live model.
+// SelectionCase and Check classify a scripted tool call against a registry,
+// so selection outcomes can be checked offline, with no live model.
+// SelectionTask expresses a case as an eval.Task: ScriptedAgent replays the
+// scripted call through harness.Query, and ProviderAgent runs the same task
+// against a real model when a host opts in.
 package toolfixtures
 
 import (

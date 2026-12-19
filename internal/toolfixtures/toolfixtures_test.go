@@ -3,15 +3,12 @@ package toolfixtures
 import (
 	"context"
 	"encoding/json"
-	"iter"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/mkilijanek/Norma/harness"
-	"github.com/mkilijanek/Norma/llm"
 	"github.com/mkilijanek/Norma/permission"
 	"github.com/mkilijanek/Norma/tool"
 )
@@ -123,110 +120,5 @@ func TestSelectionFixtures(t *testing.T) {
 		if !seen[o] {
 			t.Errorf("no fixture covers outcome %q", o)
 		}
-	}
-}
-
-// scripted replays one model turn per call, standing in for a small model.
-type scripted struct {
-	turns [][]llm.StreamEvent
-	calls int
-}
-
-func (m *scripted) call(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
-	evs := m.turns[m.calls]
-	m.calls++
-	return func(yield func(llm.StreamEvent, error) bool) {
-		for _, ev := range evs {
-			if !yield(ev, nil) {
-				return
-			}
-		}
-	}
-}
-
-// TestSelectionThroughHarness replays each "ok" and "invalid_input" fixture as
-// a scripted model turn through harness.Query: valid calls reach the chosen
-// tool, and invented or mistyped arguments are refused by schema validation
-// before the tool runs.
-func TestSelectionThroughHarness(t *testing.T) {
-	for _, c := range loadCases(t) {
-		if c.Want != OutcomeOK && c.Want != OutcomeInvalidInput {
-			continue
-		}
-		t.Run(c.Name, func(t *testing.T) {
-			m := &scripted{turns: [][]llm.StreamEvent{
-				{
-					{Type: llm.SEToolUseStart, ToolID: "c1", ToolName: c.Call.Tool},
-					{Type: llm.SEToolInputJSON, Text: string(c.Call.Input)},
-					{Type: llm.SEMessageDelta, StopReason: "tool_use"},
-					{Type: llm.SEMessageStop},
-				},
-				{{Type: llm.SETextDelta, Text: "done"}, {Type: llm.SEMessageDelta, StopReason: "end_turn"}, {Type: llm.SEMessageStop}},
-			}}
-			in := harness.QueryInput{
-				Messages:       []llm.Message{llm.UserText(c.Prompt)},
-				Tools:          tool.NewRegistry(Distinct()...),
-				PermissionMode: permission.ModeBypass,
-				WorkingDir:     t.TempDir(),
-			}
-			var term *harness.Terminal
-			for ev, err := range harness.Query(context.Background(), in, harness.QueryDeps{CallModel: m.call}) {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if ev.Kind == harness.KindResult {
-					term = ev.Terminal
-				}
-			}
-			if term == nil || len(term.Messages) < 3 {
-				t.Fatalf("terminal: %+v", term)
-			}
-			res := term.Messages[2].Content[0]
-			if res.ToolUseID != "c1" {
-				t.Fatalf("result not paired: %+v", res)
-			}
-			text := ""
-			for _, b := range res.Content {
-				text += b.Text
-			}
-			if c.Want == OutcomeOK && res.IsError {
-				t.Fatalf("valid call failed: %s", text)
-			}
-			if c.Want == OutcomeInvalidInput && (!res.IsError || strings.Contains(text, "shipped") || strings.Contains(text, " day ")) {
-				t.Fatalf("invalid call reached the tool: %s", text)
-			}
-		})
-	}
-}
-
-// Fixture tools ask before running: a never-prompting mode refuses them.
-func TestSelectionThroughHarnessFailClosed(t *testing.T) {
-	m := &scripted{turns: [][]llm.StreamEvent{
-		{
-			{Type: llm.SEToolUseStart, ToolID: "c1", ToolName: "find_order"},
-			{Type: llm.SEToolInputJSON, Text: `{"order_id":"ORD-1042"}`},
-			{Type: llm.SEMessageDelta, StopReason: "tool_use"},
-			{Type: llm.SEMessageStop},
-		},
-		{{Type: llm.SETextDelta, Text: "done"}, {Type: llm.SEMessageDelta, StopReason: "end_turn"}, {Type: llm.SEMessageStop}},
-	}}
-	in := harness.QueryInput{
-		Messages:       []llm.Message{llm.UserText("Has ORD-1042 shipped?")},
-		Tools:          tool.NewRegistry(Distinct()...),
-		PermissionMode: permission.ModeDontAsk,
-		WorkingDir:     t.TempDir(),
-	}
-	var term *harness.Terminal
-	for ev, err := range harness.Query(context.Background(), in, harness.QueryDeps{CallModel: m.call}) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ev.Kind == harness.KindResult {
-			term = ev.Terminal
-		}
-	}
-	res := term.Messages[2].Content[0]
-	if !res.IsError || strings.Contains(res.Content[0].Text, "shipped") {
-		t.Fatalf("fixture ran without approval: %+v", res)
 	}
 }
