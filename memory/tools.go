@@ -39,6 +39,18 @@ func RecallTool(s *Store) tool.CoreTool {
 				return tool.Result{}, err
 			}
 			mems := s.Relevant(in.Query, 5)
+			// A query naming a stored memory returns it first, so a name from
+			// a clipped or omitted injection (even one like "C#" that has no
+			// searchable words) can always be read in full.
+			if m, err := s.Read(in.Query); err == nil {
+				out := []Memory{m}
+				for _, r := range mems {
+					if r.Path != m.Path && len(out) < 5 {
+						out = append(out, r)
+					}
+				}
+				mems = out
+			}
 			if len(mems) == 0 {
 				return tool.Text("No relevant memories found."), nil
 			}
