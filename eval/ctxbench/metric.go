@@ -48,8 +48,10 @@ const (
 	MetricGenerationUS = "generation_us"
 	// MetricModelTimeUS: summed client-observed call duration (measured, live).
 	MetricModelTimeUS = "model_time_us"
-	// MetricPrefillUS and MetricDecodeUS are server-side times. No adapter
-	// exposes them yet, so they are always unknown.
+	// MetricPrefillUS and MetricDecodeUS: summed server-side prompt-evaluation
+	// and generation time, llm.CallTelemetry.ServerTimings (provider_reported;
+	// live mode against a server that reports them, today llama.cpp's
+	// llama-server; unknown otherwise).
 	MetricPrefillUS = "prefill_us"
 	MetricDecodeUS  = "decode_us"
 	// Token counters reported by the provider (provider_reported, live).
@@ -90,8 +92,8 @@ var metricRules = map[string]metricRule{
 	MetricTTFTUS:              {unit: "us", kinds: []Kind{KindMeasured, KindUnknown}, live: true},
 	MetricGenerationUS:        {unit: "us", kinds: []Kind{KindMeasured, KindUnknown}, live: true},
 	MetricModelTimeUS:         {unit: "us", kinds: []Kind{KindMeasured, KindUnknown}, live: true},
-	MetricPrefillUS:           {unit: "us", kinds: []Kind{KindUnknown}},
-	MetricDecodeUS:            {unit: "us", kinds: []Kind{KindUnknown}},
+	MetricPrefillUS:           {unit: "us", kinds: []Kind{KindProviderReported, KindUnknown}, live: true},
+	MetricDecodeUS:            {unit: "us", kinds: []Kind{KindProviderReported, KindUnknown}, live: true},
 	MetricInputTokens:         {unit: "tokens", kinds: []Kind{KindProviderReported, KindUnknown}, live: true},
 	MetricOutputTokens:        {unit: "tokens", kinds: []Kind{KindProviderReported, KindUnknown}, live: true},
 	MetricCacheReadTokens:     {unit: "tokens", kinds: []Kind{KindProviderReported, KindUnknown}, live: true},
@@ -180,6 +182,18 @@ func telemetryMetrics(calls []llm.CallTelemetry) map[string]Metric {
 	})
 	sum(MetricModelTimeUS, KindMeasured, func(c llm.CallTelemetry) (int64, bool) {
 		return c.Duration.Microseconds(), ok(c) && c.Duration > 0
+	})
+	sum(MetricPrefillUS, KindProviderReported, func(c llm.CallTelemetry) (int64, bool) {
+		if !ok(c) || c.ServerTimings == nil {
+			return 0, false
+		}
+		return c.ServerTimings.Prefill.Microseconds(), true
+	})
+	sum(MetricDecodeUS, KindProviderReported, func(c llm.CallTelemetry) (int64, bool) {
+		if !ok(c) || c.ServerTimings == nil {
+			return 0, false
+		}
+		return c.ServerTimings.Decode.Microseconds(), true
 	})
 	sum(MetricInputTokens, KindProviderReported, func(c llm.CallTelemetry) (int64, bool) {
 		return int64(c.Usage.InputTokens), usage(c)

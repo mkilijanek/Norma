@@ -483,3 +483,85 @@ func TestTelemetryConsumerTime(t *testing.T) {
 		t.Fatalf("timing does not add up: %+v", slow)
 	}
 }
+
+// TestTelemetryServerTimings: an OpenAI-compatible response that carries a
+// llama-server "timings" object fills ServerTimings, streaming and atomic; a
+// response without it, or with a malformed one, leaves it nil; the discarded
+// attempt of an empty-response retry does not leak its timings.
+func TestTelemetryServerTimings(t *testing.T) {
+	const timings = `"timings":{"cache_n":4,"prompt_n":12,"prompt_ms":30.5,"prompt_per_second":393.4,"predicted_n":3,"predicted_ms":61.25}`
+	want := &ServerTimings{PrefillTokens: 12, Prefill: 30500 * time.Microsecond, DecodeTokens: 3, Decode: 61250 * time.Microsecond}
+	call := func(t *testing.T, stream bool, handler http.HandlerFunc) CallTelemetry {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		defer srv.Close()
+		sink := &recordingSink{}
+		p, _ := NewProvider(Config{Format: FormatOpenAI, BaseURL: srv.URL, APIKey: "k", EmptyResponseInterval: time.Millisecond, Telemetry: sink})
+		req := CompletionRequest{Messages: []Message{UserText("x")}}
+		if stream {
+			for _, err := range p.Stream(context.Background(), req) {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else if _, _, _, err := p.Complete(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		recs := sink.all()
+		if len(recs) != 1 {
+			t.Fatalf("records = %d, want 1", len(recs))
+		}
+		return recs[0]
+	}
+	sse := func(final string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("content-type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: "+final+"\n\ndata: [DONE]\n\n")
+		}
+	}
+	t.Run("stream", func(t *testing.T) {
+		r := call(t, true, sse(`{"choices":[],"usage":{"prompt_tokens":16,"completion_tokens":3},`+timings+`}`))
+		if r.ServerTimings == nil || *r.ServerTimings != *want {
+			t.Fatalf("server timings = %+v, want %+v", r.ServerTimings, want)
+		}
+	})
+	t.Run("complete", func(t *testing.T) {
+		r := call(t, false, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("content-type", "application/json")
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":3},`+timings+`}`)
+		})
+		if r.ServerTimings == nil || *r.ServerTimings != *want {
+			t.Fatalf("server timings = %+v, want %+v", r.ServerTimings, want)
+		}
+	})
+	for name, final := range map[string]string{
+		"absent":        `{"choices":[],"usage":{"prompt_tokens":16,"completion_tokens":3}}`,
+		"missing field": `{"choices":[],"timings":{"prompt_n":12,"prompt_ms":30.5,"predicted_n":3}}`,
+		"negative":      `{"choices":[],"timings":{"prompt_n":12,"prompt_ms":-1,"predicted_n":3,"predicted_ms":61.25}}`,
+		"fractional n":  `{"choices":[],"timings":{"prompt_n":1.5,"prompt_ms":30.5,"predicted_n":3,"predicted_ms":61.25}}`,
+		"too large":     `{"choices":[],"timings":{"prompt_n":12,"prompt_ms":1e300,"predicted_n":3,"predicted_ms":61.25}}`,
+		"not an object": `{"choices":[],"timings":"fast"}`,
+		"wrong type":    `{"choices":[],"timings":{"prompt_n":"12","prompt_ms":30.5,"predicted_n":3,"predicted_ms":61.25}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if r := call(t, true, sse(final)); r.ServerTimings != nil {
+				t.Fatalf("server timings = %+v, want nil", r.ServerTimings)
+			}
+		})
+	}
+	t.Run("empty retry drops discarded timings", func(t *testing.T) {
+		calls := 0
+		r := call(t, true, func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.Header().Set("content-type", "text/event-stream")
+			if calls == 1 {
+				_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],"+timings+"}\n\ndata: [DONE]\n\n")
+				return
+			}
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		})
+		if r.EmptyRetries != 1 || r.ServerTimings != nil {
+			t.Fatalf("record = %+v, want 1 empty retry and nil server timings", r)
+		}
+	})
+}

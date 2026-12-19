@@ -362,6 +362,15 @@ keeps three kinds of figures apart:
     permission prompts. It is subtracted from the two figures above, and
     `TimeToFirstEvent + Generation + ConsumerTime = Duration`.
   - `Duration` (wall clock)
+- **Server-reported timing.** `ServerTimings` is set only when the response
+  carried llama.cpp `llama-server`'s `timings` object (`FormatOpenAI`, which
+  `llm/llamaserver` uses for generation); otherwise it is `nil`. It holds
+  `Prefill` and `PrefillTokens` (`prompt_ms` and `prompt_n`: prompt tokens
+  evaluated, not those served from the server's prompt cache) and `Decode` and
+  `DecodeTokens` (`predicted_ms` and `predicted_n`). These are the server's
+  own figures, without network or queueing. A malformed or incomplete object
+  is ignored, and the discarded attempt of an empty-response retry does not
+  contribute.
 - **Call shape.**
   - `Format`, `Model` (capped at 128 bytes) and `Stream`.
   - `Attempts`: HTTP requests sent, including retries.
@@ -386,7 +395,7 @@ concurrent use.
   - `Checkpoints` and `CheckpointFork` are `no` unless `Config.SlotCheckpoints` is set. Once it is set they are `unknown` until the first slot save succeeds (`yes`) or the server answers `501` (`no`: start it with `--slot-save-path`).
   - `CacheBreakpoints` is `no`.
   - The usage counters are `unknown`.
-- **Telemetry:** `Config.Telemetry` is passed to the generation adapter (`Format` `openai`). Checkpoint prefill calls are not reported.
+- **Telemetry:** `Config.Telemetry` is passed to the generation adapter (`Format` `openai`). llama-server's `timings` fill `CallTelemetry.ServerTimings` (server prefill and decode time). Checkpoint prefill calls are not reported.
 - **Checkpoints** (`llm.Checkpointer`) use llama-server slot save/restore:
   - Create prefills the covered prefix into a slot and saves it to a file named `norma-<random>-<n>.bin`. The prefill is an extra request (`max_tokens: 1`) whose usage is not reported; with `segment.Checkpoints` that is one per turn.
   - Restore only validates the handle.
@@ -481,12 +490,17 @@ off by default until the owner accepts those measurements.
     `llm.CallTelemetry`;
   - `provider_reported`: `input_tokens`, `output_tokens`, and
     `cache_read_tokens` / `cache_write_tokens` only when the response carried
-    the key;
+    the key; `prefill_us` / `decode_us`, the summed server-side times from
+    `llm.CallTelemetry.ServerTimings`, only when every measured call carried
+    them (today: live mode against `llama-server`). With
+    `NORMA_CTXBENCH_SLOT_CHECKPOINTS=1` the checkpoint-creation prefill
+    requests are not reported, so a candidate's `prefill_us` leaves out
+    that cost: judge the net effect by `wall_us` / `model_time_us`;
   - `estimated`: `reusable_prefix_bytes` (segment invalidation),
     `cache_bytes` (`segment.CacheStats.Bytes`), `context_tokens_estimate`;
   - `unknown`: value `null`, never `0`. A feature that is off, a figure the
-    provider did not report, and `prefill_us`, `decode_us`, `memory_bytes`
-    and `cost_micro_usd` (no source exists yet) are unknown.
+    provider did not report, and `memory_bytes` and `cost_micro_usd` (no
+    source exists yet) are unknown.
   Each `WorkloadReport.Metrics` entry gives `n`, nearest-rank `median` and
   `p95` (`eval.NewStats`) over the known values and counts the unknown ones.
   Reports are versioned (`FormatVersion`, `FixtureVersion`) and embed the

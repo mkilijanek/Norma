@@ -136,7 +136,10 @@ func TestLiveFromEnv(t *testing.T) {
 // prompts: it calls Lookup for each requested key in turn, then answers DONE.
 // It reports usage with a cached-token count, so live-mode plumbing for
 // telemetry and provider counters is exercised without a real model.
-func fakeOpenAI(t *testing.T) *httptest.Server {
+// fakeOpenAI is a scripted OpenAI-compatible server. With timings set, its
+// final frame also carries a llama-server style "timings" object (prefill
+// 1.5 ms, decode 2.25 ms per call).
+func fakeOpenAI(t *testing.T, timings bool) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var req struct {
@@ -185,10 +188,14 @@ func fakeOpenAI(t *testing.T) *httptest.Server {
 			out.WriteString(chunk(map[string]any{"role": "assistant", "content": "DONE"}, nil))
 		}
 		out.WriteString(chunk(map[string]any{}, finish))
-		usage, _ := json.Marshal(map[string]any{"choices": []any{}, "usage": map[string]any{
+		final := map[string]any{"choices": []any{}, "usage": map[string]any{
 			"prompt_tokens": len(raw) / 4, "completion_tokens": 5,
 			"prompt_tokens_details": map[string]int{"cached_tokens": len(raw) / 8},
-		}})
+		}}
+		if timings {
+			final["timings"] = map[string]any{"prompt_n": 10, "prompt_ms": 1.5, "predicted_n": 5, "predicted_ms": 2.25}
+		}
+		usage, _ := json.Marshal(final)
 		out.WriteString("data: " + string(usage) + "\n\ndata: [DONE]\n\n")
 		_, _ = io.WriteString(w, out.String())
 	}))
@@ -198,7 +205,7 @@ func fakeOpenAI(t *testing.T) *httptest.Server {
 // are recorded with their provenance, byte-identity gates are skipped, and
 // the per-run pairing and authorization invariants still pass.
 func TestLiveModeAgainstLocalServer(t *testing.T) {
-	srv := fakeOpenAI(t)
+	srv := fakeOpenAI(t, false)
 	defer srv.Close()
 	s := LiveSettings{Format: llm.FormatOpenAI, BaseURL: srv.URL, Model: "fake", Samples: 2,
 		Workloads: Matrix([]int{3}, []int{512}, Cases)}
@@ -221,7 +228,7 @@ func TestLiveModeAgainstLocalServer(t *testing.T) {
 	m := cand.Workloads[1].Samples[0].Metrics // warm
 	for name, kind := range map[string]Kind{
 		MetricModelTimeUS: KindMeasured, MetricInputTokens: KindProviderReported, MetricOutputTokens: KindProviderReported,
-		MetricCacheReadTokens: KindProviderReported, MetricCacheWriteTokens: KindUnknown, MetricPrefillUS: KindUnknown,
+		MetricCacheReadTokens: KindProviderReported, MetricCacheWriteTokens: KindUnknown, MetricPrefillUS: KindUnknown, MetricDecodeUS: KindUnknown,
 		MetricMemoryBytes: KindUnknown, MetricCostMicroUSD: KindUnknown,
 		// Built-in adapters have no checkpoints: the driver runs, nothing is restored.
 		MetricCheckpointHits: KindMeasured,
@@ -235,6 +242,39 @@ func TestLiveModeAgainstLocalServer(t *testing.T) {
 	}
 	if st := cand.Workloads[1].Metrics[MetricInputTokens]; st.N != 2 || st.Median == nil || st.P95 == nil {
 		t.Errorf("input token stats = %+v", st)
+	}
+}
+
+// A server that reports llama-server timings yields provider_reported
+// prefill_us and decode_us: the per-call server figures summed over the
+// measured calls, and the release gates still pass.
+func TestLiveModeServerTimings(t *testing.T) {
+	srv := fakeOpenAI(t, true)
+	defer srv.Close()
+	s := LiveSettings{Format: llm.FormatOpenAI, BaseURL: srv.URL, Model: "fake", Samples: 1,
+		Workloads: Matrix([]int{3}, []int{512}, []Case{CaseCold})}
+	reps := map[string]*Report{}
+	for _, cfg := range []Config{Baseline(), Candidate()} {
+		r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: s.Live()}
+		rep, err := r.Run(context.Background(), cfg, s.Workloads)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reps[cfg.Name] = rep
+	}
+	mustPass(t, Compare(reps["baseline"], reps["candidate"]))
+	for name, rep := range reps {
+		m := rep.Workloads[0].Samples[0].Metrics
+		calls := m[MetricModelCalls].Value
+		if calls == nil || *calls < 1 {
+			t.Fatalf("%s: model calls = %v", name, calls)
+		}
+		for metric, perCall := range map[string]int64{MetricPrefillUS: 1500, MetricDecodeUS: 2250} {
+			got := m[metric]
+			if got.Kind != KindProviderReported || got.Value == nil || *got.Value != perCall**calls {
+				t.Errorf("%s: %s = %+v, want provider_reported %d", name, metric, got, perCall**calls)
+			}
+		}
 	}
 }
 

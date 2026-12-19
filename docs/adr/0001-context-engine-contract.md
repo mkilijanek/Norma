@@ -206,8 +206,12 @@ counters in `Usage`:
 - The last HTTP status.
 - A closed outcome.
 
-Server-side prefill and decode times are not exposed by these three formats
-and stay unknown. The other gaps listed under Consequences are unchanged.
+Server-side prefill and decode times are not part of these three formats. The
+one exception is llama.cpp's `llama-server`, which adds a `timings` object to
+its OpenAI-compatible responses. When it is present the OpenAI adapter records
+it as `CallTelemetry.ServerTimings`, labelled server-reported. Everywhere else
+these times stay unknown. The other gaps listed under Consequences are
+unchanged.
 
 ### 5. Native backend stays out of the default build
 
