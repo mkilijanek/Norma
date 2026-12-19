@@ -50,7 +50,14 @@ func score(m Memory, tokens []string) int {
 // Relevant returns up to max memories scored against the query (keyword match on
 // name/description/content), most relevant first, recency breaking ties and
 // then name and file, so the order is deterministic.
+//
+// With s.Retrieval set to RetrievalLexical it returns instead the memories of
+// LexicalSearch's hits in their order (at most MaxLexicalResults, also when
+// max <= 0); every other value uses the keyword scorer.
 func (s *Store) Relevant(query string, max int) []Memory {
+	if s.Retrieval == RetrievalLexical {
+		return s.relevantLexical(query, max)
+	}
 	mems, _ := s.Scan()
 	tokens := tokenize(query)
 	if len(tokens) == 0 {

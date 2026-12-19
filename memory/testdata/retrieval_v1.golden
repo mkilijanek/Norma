@@ -1,0 +1,58 @@
+retrieval fixture v1: 20 memories, 17 queries; recall@K averaged over queries
+
+scorer             recall@1 recall@3 recall@5
+keyword (default)     0.824    0.971    0.971
+lexical (BM25)        0.941    0.971    0.971
+
+rank of each labeled memory in the top 5 (- = not returned)
+q01 "ERR-1042"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q02 "what does ERR-2042 mean"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q03 "0x80070005 when installing"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q04 "is CVE-2024-3094 relevant to us"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q05 "libwebp heap overflow"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q06 "how do I deploy to production"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q07 "undo a bad deploy"
+    keyword (default)  rank 3
+    lexical (BM25)     rank 1
+q08 "where is the api token stored"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q09 "how many tokens can the prompt use"
+    keyword (default)  rank 3
+    lexical (BM25)     rank 1
+q10 "SQLSTATE 53300"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q11 "what port does the metrics exporter use"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q12 "which namespace is staging in"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q13 "what Go version is required"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q14 "how should I write tests"
+    keyword (default)  rank -,3
+    lexical (BM25)     rank -,2
+q15 "certificate expired outage"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q16 "changelog style"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1
+q17 "schema migration"
+    keyword (default)  rank 1
+    lexical (BM25)     rank 1

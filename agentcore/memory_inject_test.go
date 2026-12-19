@@ -127,3 +127,42 @@ func TestMemoryInjectionBudgets(t *testing.T) {
 		}
 	})
 }
+
+func TestMemoryInjectionLexicalRetrieval(t *testing.T) {
+	store := memory.NewStore(t.TempDir())
+	for _, m := range []memory.Memory{
+		{Name: "Build error ERR-1042", Description: "linker failure", Type: memory.TypeProject, Content: "ERR-1042 means the linker ran out of memory."},
+		{Name: "Errors and 1042 notes", Description: "err 1042 err 1042", Type: memory.TypeProject, Content: "err 1042 counters"},
+	} {
+		if err := store.Save(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := func(t *testing.T, retrieval memory.Retrieval) string {
+		t.Helper()
+		store.Retrieval = retrieval
+		p := &requestProvider{}
+		s := NewSession(Options{Provider: p, Memory: &MemoryOptions{Store: store, AutoInject: true, MaxInject: 1, MaxInjectBytes: 4096}, WorkingDir: t.TempDir()})
+		defer s.Close()
+		for _, err := range s.Prompt(context.Background(), "ERR-1042") {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		text := lastUserText(p.seen[0])
+		_, after, ok := strings.Cut(text, "Memory 1 of 1: name ")
+		if !ok {
+			t.Fatalf("no injected memory:\n%s", text)
+		}
+		name, _, _ := strings.Cut(after, ",")
+		return name
+	}
+	// The default keyword scorer favours the record repeating the parts of
+	// the identifier; the opt-in lexical scorer finds the exact identifier.
+	if got := first(t, memory.RetrievalKeyword); got != `"Errors and 1042 notes"` {
+		t.Fatalf("keyword injected %s", got)
+	}
+	if got := first(t, memory.RetrievalLexical); got != `"Build error ERR-1042"` {
+		t.Fatalf("lexical injected %s", got)
+	}
+}
