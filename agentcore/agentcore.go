@@ -341,6 +341,7 @@ type Session struct {
 	store      *transcript.Store
 	writer     *transcript.Writer
 	recovery   transcript.LoadReport // what the last Resume recovered
+	unresolved []UnresolvedToolCall  // tool calls the last Resume found without a result
 	tasks      *tool.Manager
 	requireRes bool            // effective required resource enforcement (option or env)
 	initErr    error           // construction error, reported by Prompt (see NewSession)
@@ -525,6 +526,15 @@ func (s *Session) UnlockSet() *tool.UnlockSet { return s.unlock }
 // truncated from the file so new records start on a clean line; the records
 // before it are restored. ResumeRecovery reports whether that happened.
 // Corruption anywhere else fails Resume with transcript.ErrCorruptRecord.
+//
+// A tool call with no recorded result (a crash after the tool ran but before
+// its result was persisted, or a result record lost mid-history) is kept and
+// given a synthetic error result stating its outcome is UNKNOWN, so the model
+// neither assumes it succeeded or failed nor silently loses it. Nothing is
+// executed or retried during Resume, and Resume does not write the synthetic
+// results to the transcript (each Resume derives them again from the same
+// records; a later compaction may persist them as part of its kept tail).
+// ResumeUnresolvedToolCalls lists those calls.
 func (s *Session) Resume(sessionID string) error {
 	if s.store == nil {
 		return errors.New("agentcore: Resume requires Options.Transcript")
@@ -534,7 +544,7 @@ func (s *Session) Resume(sessionID string) error {
 		return err
 	}
 	msgs, usage := transcript.Messages(recs)
-	s.messages = cleanResumed(msgs)
+	s.messages, s.unresolved = repairToolCalls(msgs)
 	s.usage = usage
 	s.sessionID = sessionID
 	s.recovery = rep
@@ -547,19 +557,113 @@ func (s *Session) Resume(sessionID string) error {
 // (TruncatedTail). It is the zero value before any Resume.
 func (s *Session) ResumeRecovery() transcript.LoadReport { return s.recovery }
 
-// cleanResumed drops trailing assistant tool calls whose results were never
-// persisted — a crash mid-tool would otherwise leave a dangling tool_use that
-// the API rejects.
-func cleanResumed(msgs []llm.Message) []llm.Message {
-	for len(msgs) > 0 {
-		last := msgs[len(msgs)-1]
-		if last.Role == llm.RoleAssistant && len(last.ToolUses()) > 0 {
-			msgs = msgs[:len(msgs)-1]
+// ResumeUnresolvedToolCalls lists the tool calls the most recent successful
+// Resume found without a recorded result, in history order; each was given a
+// synthetic outcome-UNKNOWN result. It holds IDs and tool names only, never
+// arguments. It is nil before any Resume and when none were found.
+func (s *Session) ResumeUnresolvedToolCalls() []UnresolvedToolCall {
+	return append([]UnresolvedToolCall(nil), s.unresolved...)
+}
+
+// UnresolvedToolCall identifies a tool call found in a resumed transcript with
+// no recorded result (see Session.Resume). It carries the call ID and tool name
+// only, never the call's arguments.
+type UnresolvedToolCall struct {
+	ID   string
+	Name string
+}
+
+// unknownOutcomeText is the synthetic tool_result body Resume gives a tool call
+// whose result was never recorded. It states the outcome is unknown: the call
+// was neither confirmed to succeed nor to fail, and was not run again.
+func unknownOutcomeText(name string) string {
+	return "Tool outcome UNKNOWN: the session was interrupted after this " + name +
+		" call was issued and before its result was recorded. The tool may or may not " +
+		"have run, fully or partially; it has NOT been run again on resume. Do not " +
+		"assume it succeeded or failed: check the current state before deciding " +
+		"whether to repeat it."
+}
+
+// repairToolCalls gives every assistant tool_use that has no tool_result after
+// it a synthetic error tool_result stating the outcome is UNKNOWN (a crash
+// between a tool's side effect and the persisting of its result, or a dropped
+// record mid-history, leaves such calls). The whole history is scanned, not
+// just its tail. Each synthetic result goes into the user message directly
+// after the assistant turn when that message already carries tool results
+// (after them, before any other content); otherwise a new user message holding
+// them is inserted directly after the assistant turn. Recorded results are
+// kept, nothing is executed, and the input is not mutated. It returns the
+// repaired history and the unresolved calls in history order.
+func repairToolCalls(msgs []llm.Message) ([]llm.Message, []UnresolvedToolCall) {
+	lastResult := map[string]int{} // tool_use id -> index of its last result
+	for i, m := range msgs {
+		for _, b := range m.Content {
+			if b.Type == llm.BlockToolResult {
+				lastResult[b.ToolUseID] = i
+			}
+		}
+	}
+	var unresolved []UnresolvedToolCall
+	out := make([]llm.Message, 0, len(msgs))
+	for i := 0; i < len(msgs); i++ {
+		m := msgs[i]
+		out = append(out, m)
+		if m.Role != llm.RoleAssistant {
 			continue
 		}
-		break
+		var synth []llm.ContentBlock
+		seen := map[string]bool{}
+		for _, u := range m.ToolUses() {
+			if seen[u.ID] {
+				continue
+			}
+			seen[u.ID] = true
+			if j, ok := lastResult[u.ID]; ok && j > i {
+				continue
+			}
+			unresolved = append(unresolved, UnresolvedToolCall{ID: u.ID, Name: u.Name})
+			synth = append(synth, llm.ToolResultText(u.ID, unknownOutcomeText(u.Name), true))
+		}
+		if len(synth) == 0 {
+			continue
+		}
+		if i+1 < len(msgs) && carriesToolResults(msgs[i+1]) {
+			out = append(out, withResults(msgs[i+1], synth))
+			i++
+			continue
+		}
+		out = append(out, llm.Message{Role: llm.RoleUser, Content: synth})
 	}
-	return msgs
+	return out, unresolved
+}
+
+// carriesToolResults reports whether m is a user message with tool results.
+func carriesToolResults(m llm.Message) bool {
+	if m.Role != llm.RoleUser || llm.IsBoundaryMarker(m) {
+		return false
+	}
+	for _, b := range m.Content {
+		if b.Type == llm.BlockToolResult {
+			return true
+		}
+	}
+	return false
+}
+
+// withResults returns a copy of m with extra inserted after its last
+// tool_result block.
+func withResults(m llm.Message, extra []llm.ContentBlock) llm.Message {
+	last := -1
+	for k, b := range m.Content {
+		if b.Type == llm.BlockToolResult {
+			last = k
+		}
+	}
+	content := make([]llm.ContentBlock, 0, len(m.Content)+len(extra))
+	content = append(content, m.Content[:last+1]...)
+	content = append(content, extra...)
+	content = append(content, m.Content[last+1:]...)
+	return llm.Message{Role: m.Role, Content: content}
 }
 
 // buildSystemReminder assembles the <system-reminder> content. Today's date is
