@@ -424,7 +424,7 @@ func nceRunNeutral(t *testing.T) (nceRun, []llm.CompletionRequest) {
 	return run, reqs
 }
 
-func nceRunWire(t *testing.T, format llm.Format, render func(nceTurn) string) (nceWireRun, []llm.CompletionRequest) {
+func nceRunWire(t *testing.T, format llm.Format, render func(nceTurn) string, sink ...llm.TelemetrySink) (nceWireRun, []llm.CompletionRequest) {
 	var (
 		mu    sync.Mutex
 		wire  []nceWireRequest
@@ -446,7 +446,11 @@ func nceRunWire(t *testing.T, format llm.Format, render func(nceTurn) string) (n
 		_, _ = io.WriteString(w, render(nceScript[i]))
 	}))
 	defer srv.Close()
-	p, err := llm.NewProvider(llm.Config{Format: format, BaseURL: srv.URL, APIKey: "test-key", Model: "baseline-model", MaxRetries: -1, EmptyResponseRetries: -1})
+	cfg := llm.Config{Format: format, BaseURL: srv.URL, APIKey: "test-key", Model: "baseline-model", MaxRetries: -1, EmptyResponseRetries: -1}
+	if len(sink) > 0 {
+		cfg.Telemetry = sink[0] // NCE-005 opt-in (TestNCEBaselineTelemetryOptIn)
+	}
+	p, err := llm.NewProvider(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

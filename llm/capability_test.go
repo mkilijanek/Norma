@@ -26,14 +26,17 @@ type reportingProvider struct {
 func (p reportingProvider) Capabilities() Capabilities   { return p.caps }
 func (p reportingProvider) ModelIdentity() ModelIdentity { return p.id }
 
-// A provider that reports nothing is unknown everywhere; nothing is guessed,
-// and the built-in adapters (which implement no optional interface yet) are
-// unchanged and report unknown.
+// A provider that reports nothing is unknown everywhere; nothing is guessed.
+// The built-in adapters report their capabilities (NCE-005, see
+// TestBuiltinCapabilityMatrix) but still report no identity and implement no
+// Checkpointer.
 func TestCapabilitiesUnknownByDefault(t *testing.T) {
-	for _, p := range []Provider{nil, plainProvider{}, mustProvider(t, FormatAnthropic), mustProvider(t, FormatOpenAI), mustProvider(t, FormatOpenAIResponses)} {
+	for _, p := range []Provider{nil, plainProvider{}} {
 		if got := CapabilitiesOf(p); got != (Capabilities{}) {
 			t.Fatalf("%T: capabilities = %+v, want all unknown", p, got)
 		}
+	}
+	for _, p := range []Provider{nil, plainProvider{}, mustProvider(t, FormatAnthropic), mustProvider(t, FormatOpenAI), mustProvider(t, FormatOpenAIResponses)} {
 		if got := IdentityOf(p); got != (ModelIdentity{}) || got.Complete() || got.Key() != "" {
 			t.Fatalf("%T: identity = %+v, want unknown", p, got)
 		}

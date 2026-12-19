@@ -155,6 +155,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, req CompletionRequest) i
 			return
 		}
 		defer resp.Body.Close()
+		tr := traceFrom(ctx)
 		scan := newSSEScanner(resp.Body, p.cfg.MaxStreamLineBytes, p.cfg.MaxStreamEventBytes)
 		for {
 			_, data, serr := scan.next()
@@ -168,6 +169,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, req CompletionRequest) i
 			if data == "" {
 				continue
 			}
+			tr.sawUsage(data)
 			ev, ok, perr := parseAnthropicFrame(data)
 			if perr != nil {
 				yield(StreamEvent{}, perr)
@@ -204,6 +206,9 @@ func (p *anthropicProvider) Complete(ctx context.Context, req CompletionRequest)
 	raw, err := readBody(resp.Body, maxResponseBytes)
 	if err != nil {
 		return Message{}, "", Usage{}, err
+	}
+	if tr := traceFrom(ctx); tr != nil {
+		tr.sawUsage(string(raw))
 	}
 	return parseAnthropicResponse(raw)
 }

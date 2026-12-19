@@ -25,6 +25,7 @@ func doStream(ctx context.Context, cfg Config, url string, body []byte, setHeade
 		return nil, err
 	}
 	retries := cfg.retries()
+	tr := traceFrom(ctx) // nil unless Config.Telemetry is set
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
@@ -32,7 +33,11 @@ func doStream(ctx context.Context, cfg Config, url string, body []byte, setHeade
 		}
 		setHeaders(req)
 
+		tr.sending()
 		resp, err := cfg.HTTPClient.Do(req)
+		if err == nil {
+			tr.received(resp.StatusCode)
+		}
 		if err == nil && resp.StatusCode == http.StatusOK {
 			return resp, nil
 		}
