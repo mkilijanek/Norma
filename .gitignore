@@ -11,8 +11,9 @@
 .agents/
 .playwright-mcp/
 
-# Local docs / analysis notes
-docs/
+# Local docs / analysis notes (ADRs in docs/adr/ are tracked)
+docs/*
+!docs/adr/
 
 # Build outputs
 bin/
