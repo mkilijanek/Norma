@@ -16,6 +16,11 @@ type Stats struct {
 	P95    *int64 `json:"p95"`
 }
 
+// NewStats summarizes samples the way Summarize does (nearest-rank median and
+// p95 of observed values, null with no samples), for harnesses that collect
+// their own measurements. samples is not modified.
+func NewStats(samples []int64) Stats { return newStats(samples) }
+
 func newStats(samples []int64) Stats {
 	s := Stats{N: len(samples)}
 	if s.N == 0 {

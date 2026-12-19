@@ -35,6 +35,13 @@ func TestStatsNearestRank(t *testing.T) {
 	if s := newStats(nil); s.N != 0 || s.Median != nil || s.P95 != nil {
 		t.Fatalf("empty stats fabricated values: %+v", s)
 	}
+	in := seq(20)
+	if s := NewStats(in); s.N != 20 || *s.Median != 10 || *s.P95 != 19 || in[0] != 20 {
+		t.Fatalf("NewStats = %+v (input modified: %v)", s, in[0] != 20)
+	}
+	if s := NewStats(nil); s.Median != nil || s.P95 != nil {
+		t.Fatalf("NewStats(nil) fabricated values: %+v", s)
+	}
 }
 
 func usage(in, out int) *llm.Usage { return &llm.Usage{InputTokens: in, OutputTokens: out} }

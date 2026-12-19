@@ -225,6 +225,30 @@ validated paths.
 Every NCE feature is off by default and stays off until NCE-011 measures it
 and the owner accepts it. "Off" means the baseline below is byte-identical.
 
+**Addendum (NCE-011, #109, partial).** `eval/ctxbench` is the measurement
+and gate harness, but it records no measurements yet:
+
+- It runs scripted 10/50/100-round workloads over 4k/16k/32k-token-scale
+  contexts in five cases: cold, warm, edited, compacted and branched.
+- Each workload runs under the all-off baseline and under a candidate
+  configuration, for repeated samples with p50/p95.
+- Every metric is tagged `measured`, `provider_reported`, `estimated` or
+  `unknown`. An unknown metric is `null`, never `0`.
+- Release gates, deterministic in CI:
+  - compatible manifests;
+  - an all-off baseline;
+  - per-request SHA-256 identity;
+  - identical tool_use/tool_result pairing;
+  - identical tool runs, permission checks and approvals;
+  - identical terminal state;
+  - metric provenance.
+- Live runs need explicit opt-in through `NORMA_CTXBENCH_*` and are skipped
+  in CI.
+
+Acceptance still needs measured prefill, TTFT, decode, memory, cache hits and
+cost on real hardware and models, plus the owner's decision. Until then every
+feature stays off.
+
 ## Baseline (reproducible)
 
 `harness/nce_baseline_test.go` (`TestNCEBaseline`) and the golden file
