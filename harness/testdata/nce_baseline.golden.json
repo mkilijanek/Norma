@@ -1,0 +1,1412 @@
+{
+  "schema": "norma/nce-baseline/v1",
+  "neutral": {
+    "requests": [
+      {
+        "System": [
+          "You are a test agent.",
+          "Static project rules.",
+          "Dynamic: session 42."
+        ],
+        "DynamicBoundary": 2,
+        "CacheBreakpoints": [
+          1
+        ],
+        "Messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "[summary] earlier work looked up alpha."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Look up alpha and beta, then try Fail."
+              }
+            ]
+          }
+        ],
+        "Tools": [
+          {
+            "name": "Lookup",
+            "description": "Look up a key.",
+            "input_schema": {
+              "properties": {
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            }
+          },
+          {
+            "name": "Fail",
+            "description": "Always fails.",
+            "input_schema": {
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "MaxTokens": 1024,
+        "Temperature": null,
+        "Stop": null,
+        "Thinking": ""
+      },
+      {
+        "System": [
+          "You are a test agent.",
+          "Static project rules.",
+          "Dynamic: session 42."
+        ],
+        "DynamicBoundary": 2,
+        "CacheBreakpoints": [
+          1
+        ],
+        "Messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "[summary] earlier work looked up alpha."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Look up alpha and beta, then try Fail."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Looking up both keys."
+              },
+              {
+                "type": "tool_use",
+                "id": "call_a",
+                "name": "Lookup",
+                "input": {
+                  "key": "alpha"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call_b",
+                "name": "Lookup",
+                "input": {
+                  "key": "beta"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_a",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "alpha=1"
+                  }
+                ]
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_b",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "beta=2"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "Tools": [
+          {
+            "name": "Lookup",
+            "description": "Look up a key.",
+            "input_schema": {
+              "properties": {
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            }
+          },
+          {
+            "name": "Fail",
+            "description": "Always fails.",
+            "input_schema": {
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "MaxTokens": 1024,
+        "Temperature": null,
+        "Stop": null,
+        "Thinking": ""
+      },
+      {
+        "System": [
+          "You are a test agent.",
+          "Static project rules.",
+          "Dynamic: session 42."
+        ],
+        "DynamicBoundary": 2,
+        "CacheBreakpoints": [
+          1
+        ],
+        "Messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "[summary] earlier work looked up alpha."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Look up alpha and beta, then try Fail."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Looking up both keys."
+              },
+              {
+                "type": "tool_use",
+                "id": "call_a",
+                "name": "Lookup",
+                "input": {
+                  "key": "alpha"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call_b",
+                "name": "Lookup",
+                "input": {
+                  "key": "beta"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_a",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "alpha=1"
+                  }
+                ]
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_b",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "beta=2"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "call_c",
+                "name": "Fail",
+                "input": {
+                  "reason": "boom"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_c",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "failed: boom"
+                  }
+                ],
+                "is_error": true
+              }
+            ]
+          }
+        ],
+        "Tools": [
+          {
+            "name": "Lookup",
+            "description": "Look up a key.",
+            "input_schema": {
+              "properties": {
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            }
+          },
+          {
+            "name": "Fail",
+            "description": "Always fails.",
+            "input_schema": {
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "MaxTokens": 1024,
+        "Temperature": null,
+        "Stop": null,
+        "Thinking": ""
+      }
+    ],
+    "pairing": [
+      [],
+      [
+        {
+          "tool_use_id": "call_a",
+          "name": "Lookup",
+          "use_message": 3,
+          "result_message": 4,
+          "is_error": false
+        },
+        {
+          "tool_use_id": "call_b",
+          "name": "Lookup",
+          "use_message": 3,
+          "result_message": 4,
+          "is_error": false
+        }
+      ],
+      [
+        {
+          "tool_use_id": "call_a",
+          "name": "Lookup",
+          "use_message": 3,
+          "result_message": 4,
+          "is_error": false
+        },
+        {
+          "tool_use_id": "call_b",
+          "name": "Lookup",
+          "use_message": 3,
+          "result_message": 4,
+          "is_error": false
+        },
+        {
+          "tool_use_id": "call_c",
+          "name": "Fail",
+          "use_message": 5,
+          "result_message": 6,
+          "is_error": true
+        }
+      ]
+    ],
+    "turn_usage": [
+      {
+        "input_tokens": 1200,
+        "output_tokens": 40,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 800
+      },
+      {
+        "input_tokens": 1350,
+        "output_tokens": 25,
+        "cache_read_tokens": 800,
+        "cache_write_tokens": 0
+      },
+      {
+        "input_tokens": 1420,
+        "output_tokens": 15,
+        "cache_read_tokens": 800,
+        "cache_write_tokens": 0
+      }
+    ],
+    "terminal": {
+      "reason": "completed",
+      "turns": 3,
+      "text": "alpha=1, beta=2; Fail errored.",
+      "usage": {
+        "input_tokens": 3970,
+        "output_tokens": 80,
+        "cache_read_tokens": 1600,
+        "cache_write_tokens": 800
+      }
+    }
+  },
+  "wire": {
+    "anthropic": {
+      "wire": [
+        {
+          "path": "/v1/messages",
+          "bytes": 813,
+          "sha256": "8ae442735399326d8fa8f3e788f6a47bf0b1382d47ecd5ae01cdecf0ac649117",
+          "body": {
+            "model": "baseline-model",
+            "system": [
+              {
+                "type": "text",
+                "text": "You are a test agent.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Static project rules.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Dynamic: session 42."
+              }
+            ],
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+                  },
+                  {
+                    "type": "text",
+                    "text": "[summary] earlier work looked up alpha."
+                  },
+                  {
+                    "type": "text",
+                    "text": "Look up alpha and beta, then try Fail."
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "name": "Lookup",
+                "description": "Look up a key.",
+                "input_schema": {
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              },
+              {
+                "name": "Fail",
+                "description": "Always fails.",
+                "input_schema": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ],
+            "max_tokens": 1024,
+            "stream": true
+          }
+        },
+        {
+          "path": "/v1/messages",
+          "bytes": 1249,
+          "sha256": "efbe2d211b75484d19f520441f57683aa8c883158b775c0fce45a8dd03162519",
+          "body": {
+            "model": "baseline-model",
+            "system": [
+              {
+                "type": "text",
+                "text": "You are a test agent.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Static project rules.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Dynamic: session 42."
+              }
+            ],
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+                  },
+                  {
+                    "type": "text",
+                    "text": "[summary] earlier work looked up alpha."
+                  },
+                  {
+                    "type": "text",
+                    "text": "Look up alpha and beta, then try Fail."
+                  }
+                ]
+              },
+              {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Looking up both keys."
+                  },
+                  {
+                    "type": "tool_use",
+                    "id": "call_a",
+                    "name": "Lookup",
+                    "input": {
+                      "key": "alpha"
+                    }
+                  },
+                  {
+                    "type": "tool_use",
+                    "id": "call_b",
+                    "name": "Lookup",
+                    "input": {
+                      "key": "beta"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "tool_result",
+                    "tool_use_id": "call_a",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "alpha=1"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "tool_result",
+                    "tool_use_id": "call_b",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "beta=2"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "name": "Lookup",
+                "description": "Look up a key.",
+                "input_schema": {
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              },
+              {
+                "name": "Fail",
+                "description": "Always fails.",
+                "input_schema": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ],
+            "max_tokens": 1024,
+            "stream": true
+          }
+        },
+        {
+          "path": "/v1/messages",
+          "bytes": 1496,
+          "sha256": "0fb7e4ba9a62acb5abcb27f20924d31566128e0379d8b947b166517a3b3c09de",
+          "body": {
+            "model": "baseline-model",
+            "system": [
+              {
+                "type": "text",
+                "text": "You are a test agent.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Static project rules.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Dynamic: session 42."
+              }
+            ],
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+                  },
+                  {
+                    "type": "text",
+                    "text": "[summary] earlier work looked up alpha."
+                  },
+                  {
+                    "type": "text",
+                    "text": "Look up alpha and beta, then try Fail."
+                  }
+                ]
+              },
+              {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Looking up both keys."
+                  },
+                  {
+                    "type": "tool_use",
+                    "id": "call_a",
+                    "name": "Lookup",
+                    "input": {
+                      "key": "alpha"
+                    }
+                  },
+                  {
+                    "type": "tool_use",
+                    "id": "call_b",
+                    "name": "Lookup",
+                    "input": {
+                      "key": "beta"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "tool_result",
+                    "tool_use_id": "call_a",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "alpha=1"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "tool_result",
+                    "tool_use_id": "call_b",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "beta=2"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "tool_use",
+                    "id": "call_c",
+                    "name": "Fail",
+                    "input": {
+                      "reason": "boom"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "tool_result",
+                    "tool_use_id": "call_c",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "failed: boom"
+                      }
+                    ],
+                    "is_error": true
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "name": "Lookup",
+                "description": "Look up a key.",
+                "input_schema": {
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              },
+              {
+                "name": "Fail",
+                "description": "Always fails.",
+                "input_schema": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ],
+            "max_tokens": 1024,
+            "stream": true
+          }
+        }
+      ],
+      "turn_usage": [
+        {
+          "input_tokens": 1200,
+          "output_tokens": 40,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 800
+        },
+        {
+          "input_tokens": 1350,
+          "output_tokens": 25,
+          "cache_read_tokens": 800,
+          "cache_write_tokens": 0
+        },
+        {
+          "input_tokens": 1420,
+          "output_tokens": 15,
+          "cache_read_tokens": 800,
+          "cache_write_tokens": 0
+        }
+      ],
+      "terminal": {
+        "reason": "completed",
+        "turns": 3,
+        "text": "alpha=1, beta=2; Fail errored.",
+        "usage": {
+          "input_tokens": 3970,
+          "output_tokens": 80,
+          "cache_read_tokens": 1600,
+          "cache_write_tokens": 800
+        }
+      }
+    },
+    "openai": {
+      "wire": [
+        {
+          "path": "/chat/completions",
+          "bytes": 768,
+          "sha256": "8e5414379d77f75e3190880bb730adab09aabe61b005f5bd10c5c9ffe7e0fc82",
+          "body": {
+            "model": "baseline-model",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are a test agent.\n\nStatic project rules.\n\nDynamic: session 42."
+              },
+              {
+                "role": "user",
+                "content": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              },
+              {
+                "role": "user",
+                "content": "[summary] earlier work looked up alpha."
+              },
+              {
+                "role": "user",
+                "content": "Look up alpha and beta, then try Fail."
+              }
+            ],
+            "tools": [
+              {
+                "type": "function",
+                "function": {
+                  "name": "Lookup",
+                  "description": "Look up a key.",
+                  "parameters": {
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": "object"
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "Fail",
+                  "description": "Always fails.",
+                  "parameters": {
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              }
+            ],
+            "max_tokens": 1024,
+            "stream": true,
+            "stream_options": {
+              "include_usage": true
+            }
+          }
+        },
+        {
+          "path": "/chat/completions",
+          "bytes": 1150,
+          "sha256": "44b0d08be6b8648973ffa53c8e283fd9b748c62ed9b2e79840da07ec7cbd2f5b",
+          "body": {
+            "model": "baseline-model",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are a test agent.\n\nStatic project rules.\n\nDynamic: session 42."
+              },
+              {
+                "role": "user",
+                "content": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              },
+              {
+                "role": "user",
+                "content": "[summary] earlier work looked up alpha."
+              },
+              {
+                "role": "user",
+                "content": "Look up alpha and beta, then try Fail."
+              },
+              {
+                "role": "assistant",
+                "content": "Looking up both keys.",
+                "tool_calls": [
+                  {
+                    "id": "call_a",
+                    "type": "function",
+                    "function": {
+                      "name": "Lookup",
+                      "arguments": "{\"key\":\"alpha\"}"
+                    }
+                  },
+                  {
+                    "id": "call_b",
+                    "type": "function",
+                    "function": {
+                      "name": "Lookup",
+                      "arguments": "{\"key\":\"beta\"}"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "alpha=1",
+                "tool_call_id": "call_a"
+              },
+              {
+                "role": "tool",
+                "content": "beta=2",
+                "tool_call_id": "call_b"
+              }
+            ],
+            "tools": [
+              {
+                "type": "function",
+                "function": {
+                  "name": "Lookup",
+                  "description": "Look up a key.",
+                  "parameters": {
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": "object"
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "Fail",
+                  "description": "Always fails.",
+                  "parameters": {
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              }
+            ],
+            "max_tokens": 1024,
+            "stream": true,
+            "stream_options": {
+              "include_usage": true
+            }
+          }
+        },
+        {
+          "path": "/chat/completions",
+          "bytes": 1348,
+          "sha256": "366578e1e3bdfe3840399936a2c2cde495c9061ad8fcdca325b5d1f14be95ecf",
+          "body": {
+            "model": "baseline-model",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are a test agent.\n\nStatic project rules.\n\nDynamic: session 42."
+              },
+              {
+                "role": "user",
+                "content": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              },
+              {
+                "role": "user",
+                "content": "[summary] earlier work looked up alpha."
+              },
+              {
+                "role": "user",
+                "content": "Look up alpha and beta, then try Fail."
+              },
+              {
+                "role": "assistant",
+                "content": "Looking up both keys.",
+                "tool_calls": [
+                  {
+                    "id": "call_a",
+                    "type": "function",
+                    "function": {
+                      "name": "Lookup",
+                      "arguments": "{\"key\":\"alpha\"}"
+                    }
+                  },
+                  {
+                    "id": "call_b",
+                    "type": "function",
+                    "function": {
+                      "name": "Lookup",
+                      "arguments": "{\"key\":\"beta\"}"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "alpha=1",
+                "tool_call_id": "call_a"
+              },
+              {
+                "role": "tool",
+                "content": "beta=2",
+                "tool_call_id": "call_b"
+              },
+              {
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "id": "call_c",
+                    "type": "function",
+                    "function": {
+                      "name": "Fail",
+                      "arguments": "{\"reason\":\"boom\"}"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "failed: boom",
+                "tool_call_id": "call_c"
+              }
+            ],
+            "tools": [
+              {
+                "type": "function",
+                "function": {
+                  "name": "Lookup",
+                  "description": "Look up a key.",
+                  "parameters": {
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": "object"
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "Fail",
+                  "description": "Always fails.",
+                  "parameters": {
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              }
+            ],
+            "max_tokens": 1024,
+            "stream": true,
+            "stream_options": {
+              "include_usage": true
+            }
+          }
+        }
+      ],
+      "turn_usage": [
+        {
+          "input_tokens": 1200,
+          "output_tokens": 40,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        {
+          "input_tokens": 1350,
+          "output_tokens": 25,
+          "cache_read_tokens": 800,
+          "cache_write_tokens": 0
+        },
+        {
+          "input_tokens": 1420,
+          "output_tokens": 15,
+          "cache_read_tokens": 800,
+          "cache_write_tokens": 0
+        }
+      ],
+      "terminal": {
+        "reason": "completed",
+        "turns": 3,
+        "text": "alpha=1, beta=2; Fail errored.",
+        "usage": {
+          "input_tokens": 3970,
+          "output_tokens": 80,
+          "cache_read_tokens": 1600,
+          "cache_write_tokens": 0
+        }
+      }
+    },
+    "openai-responses": {
+      "wire": [
+        {
+          "path": "/responses",
+          "bytes": 707,
+          "sha256": "dfffdcb330f5ed9289d7b398bb32738cad715a8851731c2386ff99c3cede77f3",
+          "body": {
+            "model": "baseline-model",
+            "instructions": "You are a test agent.\n\nStatic project rules.\n\nDynamic: session 42.",
+            "input": [
+              {
+                "role": "user",
+                "content": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              },
+              {
+                "role": "user",
+                "content": "[summary] earlier work looked up alpha."
+              },
+              {
+                "role": "user",
+                "content": "Look up alpha and beta, then try Fail."
+              }
+            ],
+            "tools": [
+              {
+                "type": "function",
+                "name": "Lookup",
+                "description": "Look up a key.",
+                "parameters": {
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              },
+              {
+                "type": "function",
+                "name": "Fail",
+                "description": "Always fails.",
+                "parameters": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ],
+            "max_output_tokens": 1024,
+            "stream": true,
+            "store": false
+          }
+        },
+        {
+          "path": "/responses",
+          "bytes": 1088,
+          "sha256": "31302f4d6f1b541ac0dff9378d40563daf5b2b33766807f76bc3e4d28e3cbdf2",
+          "body": {
+            "model": "baseline-model",
+            "instructions": "You are a test agent.\n\nStatic project rules.\n\nDynamic: session 42.",
+            "input": [
+              {
+                "role": "user",
+                "content": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              },
+              {
+                "role": "user",
+                "content": "[summary] earlier work looked up alpha."
+              },
+              {
+                "role": "user",
+                "content": "Look up alpha and beta, then try Fail."
+              },
+              {
+                "role": "assistant",
+                "content": "Looking up both keys."
+              },
+              {
+                "type": "function_call",
+                "call_id": "call_a",
+                "name": "Lookup",
+                "arguments": "{\"key\":\"alpha\"}"
+              },
+              {
+                "type": "function_call",
+                "call_id": "call_b",
+                "name": "Lookup",
+                "arguments": "{\"key\":\"beta\"}"
+              },
+              {
+                "type": "function_call_output",
+                "call_id": "call_a",
+                "output": "alpha=1"
+              },
+              {
+                "type": "function_call_output",
+                "call_id": "call_b",
+                "output": "beta=2"
+              }
+            ],
+            "tools": [
+              {
+                "type": "function",
+                "name": "Lookup",
+                "description": "Look up a key.",
+                "parameters": {
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              },
+              {
+                "type": "function",
+                "name": "Fail",
+                "description": "Always fails.",
+                "parameters": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ],
+            "max_output_tokens": 1024,
+            "stream": true,
+            "store": false
+          }
+        },
+        {
+          "path": "/responses",
+          "bytes": 1257,
+          "sha256": "b529246a8cc87ac0cc7c7ffacea19e396522072800c38efb7b636c9eb28d060b",
+          "body": {
+            "model": "baseline-model",
+            "instructions": "You are a test agent.\n\nStatic project rules.\n\nDynamic: session 42.",
+            "input": [
+              {
+                "role": "user",
+                "content": "\u003csystem-reminder\u003ebaseline\u003c/system-reminder\u003e"
+              },
+              {
+                "role": "user",
+                "content": "[summary] earlier work looked up alpha."
+              },
+              {
+                "role": "user",
+                "content": "Look up alpha and beta, then try Fail."
+              },
+              {
+                "role": "assistant",
+                "content": "Looking up both keys."
+              },
+              {
+                "type": "function_call",
+                "call_id": "call_a",
+                "name": "Lookup",
+                "arguments": "{\"key\":\"alpha\"}"
+              },
+              {
+                "type": "function_call",
+                "call_id": "call_b",
+                "name": "Lookup",
+                "arguments": "{\"key\":\"beta\"}"
+              },
+              {
+                "type": "function_call_output",
+                "call_id": "call_a",
+                "output": "alpha=1"
+              },
+              {
+                "type": "function_call_output",
+                "call_id": "call_b",
+                "output": "beta=2"
+              },
+              {
+                "type": "function_call",
+                "call_id": "call_c",
+                "name": "Fail",
+                "arguments": "{\"reason\":\"boom\"}"
+              },
+              {
+                "type": "function_call_output",
+                "call_id": "call_c",
+                "output": "failed: boom"
+              }
+            ],
+            "tools": [
+              {
+                "type": "function",
+                "name": "Lookup",
+                "description": "Look up a key.",
+                "parameters": {
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "type": "object"
+                }
+              },
+              {
+                "type": "function",
+                "name": "Fail",
+                "description": "Always fails.",
+                "parameters": {
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ],
+            "max_output_tokens": 1024,
+            "stream": true,
+            "store": false
+          }
+        }
+      ],
+      "turn_usage": [
+        {
+          "input_tokens": 1200,
+          "output_tokens": 40,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        {
+          "input_tokens": 1350,
+          "output_tokens": 25,
+          "cache_read_tokens": 800,
+          "cache_write_tokens": 0
+        },
+        {
+          "input_tokens": 1420,
+          "output_tokens": 15,
+          "cache_read_tokens": 800,
+          "cache_write_tokens": 0
+        }
+      ],
+      "terminal": {
+        "reason": "completed",
+        "turns": 3,
+        "text": "alpha=1, beta=2; Fail errored.",
+        "usage": {
+          "input_tokens": 3970,
+          "output_tokens": 80,
+          "cache_read_tokens": 1600,
+          "cache_write_tokens": 0
+        }
+      }
+    }
+  }
+}
