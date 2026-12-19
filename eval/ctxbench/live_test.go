@@ -1,0 +1,279 @@
+package ctxbench
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mkilijanek/Norma/llm"
+)
+
+func TestTelemetryMetrics(t *testing.T) {
+	ok := llm.CallTelemetry{
+		Outcome: llm.CallOK, TimeToFirstEvent: 3 * time.Millisecond, Generation: 5 * time.Millisecond, Duration: 9 * time.Millisecond,
+		Usage:             llm.Usage{InputTokens: 100, OutputTokens: 10, CacheReadTokens: 60},
+		CacheReadReported: llm.CapabilityYes, CacheWriteReported: llm.CapabilityNo,
+	}
+	val := func(m Metric) any {
+		if m.Value == nil {
+			return nil
+		}
+		return *m.Value
+	}
+	cases := []struct {
+		name  string
+		calls []llm.CallTelemetry
+		want  map[string]any // nil = unknown
+	}{
+		{"no telemetry", nil, map[string]any{
+			MetricTTFTUS: nil, MetricGenerationUS: nil, MetricModelTimeUS: nil, MetricInputTokens: nil,
+			MetricOutputTokens: nil, MetricCacheReadTokens: nil, MetricCacheWriteTokens: nil,
+		}},
+		{"two calls", []llm.CallTelemetry{ok, ok}, map[string]any{
+			MetricTTFTUS: int64(3000), MetricGenerationUS: int64(10000), MetricModelTimeUS: int64(18000),
+			MetricInputTokens: int64(200), MetricOutputTokens: int64(20), MetricCacheReadTokens: int64(120),
+			MetricCacheWriteTokens: nil, // the key was absent: 0 would be a guess
+		}},
+		{"zero means not measured", []llm.CallTelemetry{func() llm.CallTelemetry {
+			c := ok
+			c.TimeToFirstEvent, c.Generation = 0, 0
+			return c
+		}()}, map[string]any{MetricTTFTUS: nil, MetricGenerationUS: nil, MetricModelTimeUS: int64(9000)}},
+		{"one call without usage", []llm.CallTelemetry{ok, func() llm.CallTelemetry {
+			c := ok
+			c.Usage = llm.Usage{}
+			c.CacheReadReported = llm.CapabilityUnknown
+			return c
+		}()}, map[string]any{MetricInputTokens: nil, MetricCacheReadTokens: nil, MetricModelTimeUS: int64(18000)}},
+		{"failed call", []llm.CallTelemetry{func() llm.CallTelemetry {
+			c := ok
+			c.Outcome = llm.CallError
+			return c
+		}()}, map[string]any{MetricTTFTUS: nil, MetricModelTimeUS: nil, MetricInputTokens: nil}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := telemetryMetrics(tc.calls)
+			for name, want := range tc.want {
+				m := got[name]
+				if val(m) != want {
+					t.Errorf("%s = %v (%s), want %v", name, val(m), m.Kind, want)
+				}
+				if why := checkMetric(name, m, true); why != "" {
+					t.Errorf("%s: %s", name, why)
+				}
+			}
+		})
+	}
+}
+
+func TestLiveFromEnv(t *testing.T) {
+	full := map[string]string{
+		EnvLive: "1", EnvFormat: "openai", EnvBaseURL: "http://127.0.0.1:1/v1", EnvModel: "m",
+		EnvAPIKey: "sk-secret-value", EnvSamples: "3", EnvWorkloads: "r10-c4k-cold, r10-c4k-warm", EnvOutDir: "/tmp/x",
+	}
+	env := func(over map[string]string) func(string) string {
+		return func(k string) string {
+			if v, ok := over[k]; ok {
+				return v
+			}
+			return full[k]
+		}
+	}
+	if _, err := LiveFromEnv(func(string) string { return "" }); !errors.Is(err, ErrLiveDisabled) {
+		t.Fatalf("empty env: %v", err)
+	}
+	if _, err := LiveFromEnv(env(map[string]string{EnvLive: "true"})); !errors.Is(err, ErrLiveDisabled) {
+		t.Fatalf("LIVE=true: %v", err)
+	}
+	s, err := LiveFromEnv(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Samples != 3 || len(s.Workloads) != 2 || s.Workloads[1].Case != CaseWarm || s.Format != llm.FormatOpenAI {
+		t.Fatalf("settings = %+v", s)
+	}
+	m := s.Manifest()
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "sk-secret") || strings.Contains(string(b), "127.0.0.1") {
+		t.Fatalf("manifest leaks the key or endpoint: %s", b)
+	}
+	if s, err := LiveFromEnv(env(map[string]string{EnvFormat: "llama-server", EnvRevision: "sha256:abc", EnvSlotCheckpoints: "1"})); err != nil || !s.SlotCheckpoints || s.Revision != "sha256:abc" {
+		t.Fatalf("llama-server settings = %+v, %v", s, err)
+	}
+	if s.SlotCheckpoints {
+		t.Fatal("slot checkpoints must default to off")
+	}
+	// The key is optional; every other variable is required, with no default.
+	if _, err := LiveFromEnv(env(map[string]string{EnvAPIKey: ""})); err != nil {
+		t.Fatalf("no key: %v", err)
+	}
+	for _, k := range []string{EnvFormat, EnvBaseURL, EnvModel, EnvSamples, EnvWorkloads, EnvOutDir} {
+		_, err := LiveFromEnv(env(map[string]string{k: ""}))
+		if err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("missing %s: %v", k, err)
+		}
+	}
+	for k, v := range map[string]string{EnvFormat: "gemini", EnvSamples: "0", EnvWorkloads: "r10-c4k-hot"} {
+		_, err := LiveFromEnv(env(map[string]string{k: v}))
+		if err == nil {
+			t.Errorf("%s=%s: nil error", k, v)
+		} else if strings.Contains(err.Error(), "sk-secret") {
+			t.Errorf("error leaks the key: %v", err)
+		}
+	}
+}
+
+// fakeOpenAI is a local OpenAI-compatible server that follows the benchmark
+// prompts: it calls Lookup for each requested key in turn, then answers DONE.
+// It reports usage with a cached-token count, so live-mode plumbing for
+// telemetry and provider counters is exercised without a real model.
+func fakeOpenAI(t *testing.T) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(raw, &req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		last, done := "", 0
+		for _, m := range req.Messages {
+			switch m.Role {
+			case "user":
+				if s, ok := m.Content.(string); ok {
+					last, done = s, 0
+				}
+			case "tool":
+				done++
+			}
+		}
+		var keys []string
+		if i := strings.Index(last, "in this order: "); i >= 0 {
+			list := last[i+len("in this order: "):]
+			list = list[:strings.Index(list, ". ")]
+			keys = strings.Split(list, ", ")
+		} else if i := strings.Index(last, "once for key "); i >= 0 {
+			keys = []string{strings.TrimSuffix(strings.Fields(last[i+len("once for key "):])[0], ",")}
+		}
+		chunk := func(delta map[string]any, finish any) string {
+			b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})
+			return "data: " + string(b) + "\n\n"
+		}
+		w.Header().Set("content-type", "text/event-stream")
+		var out strings.Builder
+		finish := "stop"
+		if done < len(keys) {
+			out.WriteString(chunk(map[string]any{"tool_calls": []any{map[string]any{
+				"index": 0, "id": fmt.Sprintf("call_%d", len(req.Messages)), "type": "function",
+				"function": map[string]any{"name": "Lookup", "arguments": `{"key":"` + keys[done] + `"}`},
+			}}}, nil))
+			finish = "tool_calls"
+		} else {
+			out.WriteString(chunk(map[string]any{"role": "assistant", "content": "DONE"}, nil))
+		}
+		out.WriteString(chunk(map[string]any{}, finish))
+		usage, _ := json.Marshal(map[string]any{"choices": []any{}, "usage": map[string]any{
+			"prompt_tokens": len(raw) / 4, "completion_tokens": 5,
+			"prompt_tokens_details": map[string]int{"cached_tokens": len(raw) / 8},
+		}})
+		out.WriteString("data: " + string(usage) + "\n\ndata: [DONE]\n\n")
+		_, _ = io.WriteString(w, out.String())
+	}))
+}
+
+// Live mode against a local fake server: telemetry and provider counters
+// are recorded with their provenance, byte-identity gates are skipped, and
+// the per-run pairing and authorization invariants still pass.
+func TestLiveModeAgainstLocalServer(t *testing.T) {
+	srv := fakeOpenAI(t)
+	defer srv.Close()
+	s := LiveSettings{Format: llm.FormatOpenAI, BaseURL: srv.URL, Model: "fake", Samples: 2,
+		Workloads: Matrix([]int{3}, []int{512}, Cases)}
+	run := func(cfg Config) *Report {
+		r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: s.Live()}
+		rep, err := r.Run(context.Background(), cfg, s.Workloads)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	base, cand := run(Baseline()), run(Candidate())
+	c := Compare(base, cand)
+	mustPass(t, c)
+	for _, g := range []string{GateRequests, GateTerminal} {
+		if gate(c, g).Status != GateSkip {
+			t.Errorf("gate %s = %+v, want skip in live mode", g, gate(c, g))
+		}
+	}
+	m := cand.Workloads[1].Samples[0].Metrics // warm
+	for name, kind := range map[string]Kind{
+		MetricModelTimeUS: KindMeasured, MetricInputTokens: KindProviderReported, MetricOutputTokens: KindProviderReported,
+		MetricCacheReadTokens: KindProviderReported, MetricCacheWriteTokens: KindUnknown, MetricPrefillUS: KindUnknown,
+		MetricMemoryBytes: KindUnknown, MetricCostMicroUSD: KindUnknown,
+		// Built-in adapters have no checkpoints: the driver runs, nothing is restored.
+		MetricCheckpointHits: KindMeasured,
+	} {
+		if m[name].Kind != kind {
+			t.Errorf("%s = %+v, want %s", name, m[name], kind)
+		}
+	}
+	if v := m[MetricCheckpointHits].Value; v == nil || *v != 0 {
+		t.Errorf("checkpoint hits = %v, want 0", v)
+	}
+	if st := cand.Workloads[1].Metrics[MetricInputTokens]; st.N != 2 || st.Median == nil || st.P95 == nil {
+		t.Errorf("input token stats = %+v", st)
+	}
+}
+
+// TestLive runs the benchmark against a real provider. It is skipped unless
+// NORMA_CTXBENCH_LIVE=1 and every required variable is set (see
+// LiveFromEnv); it never runs in CI. It writes baseline.json, candidate.json
+// and comparison.json to NORMA_CTXBENCH_OUT.
+func TestLive(t *testing.T) {
+	s, err := LiveFromEnv(os.Getenv)
+	if errors.Is(err, ErrLiveDisabled) {
+		t.Skip("live mode disabled; set " + EnvLive + "=1 and the other NORMA_CTXBENCH_* variables")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := map[string]any{}
+	for _, cfg := range []Config{Baseline(), Candidate()} {
+		r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: s.Live()}
+		rep, err := r.Run(context.Background(), cfg, s.Workloads)
+		if err != nil {
+			t.Fatalf("%s: %v", cfg.Name, err)
+		}
+		reports[cfg.Name] = rep
+	}
+	c := Compare(reports["baseline"].(*Report), reports["candidate"].(*Report))
+	reports["comparison"] = c
+	for name, v := range reports {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(s.OutDir, name+".json"), append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, g := range c.Gates {
+		t.Logf("gate %s: %s %s", g.Name, g.Status, g.Detail)
+	}
+	if !c.Passed {
+		t.Error("release gates failed")
+	}
+}

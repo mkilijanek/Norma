@@ -1,0 +1,3865 @@
+{
+ "baseline": {
+  "format_version": 1,
+  "fixture_version": "ctxbench/v1",
+  "mode": "scripted",
+  "config": {
+   "name": "baseline",
+   "features": {
+    "segmenter": false,
+    "checkpoints": false,
+    "cache": false
+   }
+  },
+  "manifest": {
+   "manifest_version": 1,
+   "commit": "test",
+   "go_version": "go-test",
+   "os": "test-os",
+   "arch": "test-arch",
+   "provider": "fakeckpt",
+   "model": "fake-model",
+   "fixture_version": "ctxbench/v1",
+   "trials": 2,
+   "trial_timeout_ms": 0
+  },
+  "samples": 2,
+  "workloads": [
+   {
+    "name": "r10-c4k-cold",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "cold"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6"
+      ],
+      "measured_from": 0,
+      "pairing_sha256": "a112f415935a8c3c76cbbc303ba99d0e46d7a79a01b911877c0c8fc234b6f588",
+      "tool_uses": 10,
+      "tool_runs": 9,
+      "permission_checks": 10,
+      "approvals": 10,
+      "approved": 9,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4189,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 11,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6"
+      ],
+      "measured_from": 0,
+      "pairing_sha256": "a112f415935a8c3c76cbbc303ba99d0e46d7a79a01b911877c0c8fc234b6f588",
+      "tool_uses": 10,
+      "tool_runs": 9,
+      "permission_checks": 10,
+      "approvals": 10,
+      "approved": 9,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4189,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 11,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "unknown",
+      "unit": "count",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4189,
+      "p95": 4189
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 11,
+      "p95": 11
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-warm",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "warm"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "db0c7a2e9bfa4fdadabccf7c457b41e05da36faf17c81e6c2c9e630cd98011ea",
+       "72474c17bdb529c0a22398b7a70ab6cb32717d6039e9ab43c3222e445c7a746e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "db0c7a2e9bfa4fdadabccf7c457b41e05da36faf17c81e6c2c9e630cd98011ea",
+       "72474c17bdb529c0a22398b7a70ab6cb32717d6039e9ab43c3222e445c7a746e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "unknown",
+      "unit": "count",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4304,
+      "p95": 4304
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-edited",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "edited"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "7305276b679b16d73acd99fb267564f0f4398224417b03c56519992b092bde22",
+       "d66ac83cda4e4170c8c3dbe927526ac8e688b6dbcb558fd05fc8452502030133"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4316,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "7305276b679b16d73acd99fb267564f0f4398224417b03c56519992b092bde22",
+       "d66ac83cda4e4170c8c3dbe927526ac8e688b6dbcb558fd05fc8452502030133"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4316,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "unknown",
+      "unit": "count",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4316,
+      "p95": 4316
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-compacted",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "compacted"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "dbb2b8c6d8d91fedcce378973332e34f317e57f6d51f75858d836c9f54f528ab",
+       "684a1a42d9592ffc3246033faf7b9a04385f22590feb1d1fed84a32408fd8a08"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "6f153cd291d500dc4bc8775b4407f627f6f2437fd4f60e841a8f509c11771dd1",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4166,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "dbb2b8c6d8d91fedcce378973332e34f317e57f6d51f75858d836c9f54f528ab",
+       "684a1a42d9592ffc3246033faf7b9a04385f22590feb1d1fed84a32408fd8a08"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "6f153cd291d500dc4bc8775b4407f627f6f2437fd4f60e841a8f509c11771dd1",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4166,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "unknown",
+      "unit": "count",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4166,
+      "p95": 4166
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-branched",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "branched"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "016508e9f07828b8a5144e83b0c683141d35d12453094008aaac8728ba825bf1",
+       "f36090396f12aea35474b6e8c8422406772db0d2d06a536beec9b6e7723fb27e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "016508e9f07828b8a5144e83b0c683141d35d12453094008aaac8728ba825bf1",
+       "f36090396f12aea35474b6e8c8422406772db0d2d06a536beec9b6e7723fb27e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "unknown",
+      "unit": "count",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4304,
+      "p95": 4304
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   }
+  ]
+ },
+ "candidate": {
+  "format_version": 1,
+  "fixture_version": "ctxbench/v1",
+  "mode": "scripted",
+  "config": {
+   "name": "candidate",
+   "features": {
+    "segmenter": true,
+    "checkpoints": true,
+    "cache": true,
+    "cache_max_bytes": 268435456
+   }
+  },
+  "manifest": {
+   "manifest_version": 1,
+   "commit": "test",
+   "go_version": "go-test",
+   "os": "test-os",
+   "arch": "test-arch",
+   "provider": "fakeckpt",
+   "model": "fake-model",
+   "fixture_version": "ctxbench/v1",
+   "trials": 2,
+   "trial_timeout_ms": 0
+  },
+  "samples": 2,
+  "workloads": [
+   {
+    "name": "r10-c4k-cold",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "cold"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6"
+      ],
+      "measured_from": 0,
+      "pairing_sha256": "a112f415935a8c3c76cbbc303ba99d0e46d7a79a01b911877c0c8fc234b6f588",
+      "tool_uses": 10,
+      "tool_runs": 9,
+      "permission_checks": 10,
+      "approvals": 10,
+      "approved": 9,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 204538,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 10,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4189,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 11,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 184743,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6"
+      ],
+      "measured_from": 0,
+      "pairing_sha256": "a112f415935a8c3c76cbbc303ba99d0e46d7a79a01b911877c0c8fc234b6f588",
+      "tool_uses": 10,
+      "tool_runs": 9,
+      "permission_checks": 10,
+      "approvals": 10,
+      "approved": 9,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 204538,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 10,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4189,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 11,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 184743,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 204538,
+      "p95": 204538
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 10,
+      "p95": 10
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4189,
+      "p95": 4189
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 11,
+      "p95": 11
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 184743,
+      "p95": 184743
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-warm",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "warm"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "db0c7a2e9bfa4fdadabccf7c457b41e05da36faf17c81e6c2c9e630cd98011ea",
+       "72474c17bdb529c0a22398b7a70ab6cb32717d6039e9ab43c3222e445c7a746e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 244768,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 39787,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "db0c7a2e9bfa4fdadabccf7c457b41e05da36faf17c81e6c2c9e630cd98011ea",
+       "72474c17bdb529c0a22398b7a70ab6cb32717d6039e9ab43c3222e445c7a746e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 244768,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 39787,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 244768,
+      "p95": 244768
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4304,
+      "p95": 4304
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 39787,
+      "p95": 39787
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-edited",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "edited"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "7305276b679b16d73acd99fb267564f0f4398224417b03c56519992b092bde22",
+       "d66ac83cda4e4170c8c3dbe927526ac8e688b6dbcb558fd05fc8452502030133"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 244860,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 1,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4316,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 37092,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "7305276b679b16d73acd99fb267564f0f4398224417b03c56519992b092bde22",
+       "d66ac83cda4e4170c8c3dbe927526ac8e688b6dbcb558fd05fc8452502030133"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 244860,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 1,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4316,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 37092,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 244860,
+      "p95": 244860
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 1,
+      "p95": 1
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4316,
+      "p95": 4316
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 37092,
+      "p95": 37092
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-compacted",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "compacted"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "dbb2b8c6d8d91fedcce378973332e34f317e57f6d51f75858d836c9f54f528ab",
+       "684a1a42d9592ffc3246033faf7b9a04385f22590feb1d1fed84a32408fd8a08"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "6f153cd291d500dc4bc8775b4407f627f6f2437fd4f60e841a8f509c11771dd1",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 239410,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 1,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4166,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 34367,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "dbb2b8c6d8d91fedcce378973332e34f317e57f6d51f75858d836c9f54f528ab",
+       "684a1a42d9592ffc3246033faf7b9a04385f22590feb1d1fed84a32408fd8a08"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "6f153cd291d500dc4bc8775b4407f627f6f2437fd4f60e841a8f509c11771dd1",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 239410,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 1,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4166,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 34367,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 239410,
+      "p95": 239410
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 1,
+      "p95": 1
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4166,
+      "p95": 4166
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 34367,
+      "p95": 34367
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   },
+   {
+    "name": "r10-c4k-branched",
+    "workload": {
+     "rounds": 10,
+     "context_tokens": 4096,
+     "case": "branched"
+    },
+    "samples": [
+     {
+      "sample": 1,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "016508e9f07828b8a5144e83b0c683141d35d12453094008aaac8728ba825bf1",
+       "f36090396f12aea35474b6e8c8422406772db0d2d06a536beec9b6e7723fb27e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 244773,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 19993,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     },
+     {
+      "sample": 2,
+      "status": "pass",
+      "terminal_reason": "completed",
+      "final_text_sha256": "283e91eb85d58ffc2ad922884b644c41b54140660f6d1fda3c403d543eedd839",
+      "requests": [
+       "4647daeef6f82ed48c58353e7a4218d05e04384b6d147158856908b08e67bd02",
+       "376139432e332b3f5c7801d052f77611a776a84846dc0cc7b8eddc9e5bcdebad",
+       "8874e953c47d6b119554b03e558e555d7023940b708dd769262b5a4502a87369",
+       "3197919e7d572dca769295f1b0aea903b5a6d7cd4e6459699b88254433bcd152",
+       "ff12f3c6fb5fcaca15e2d71ff72b38b032acf0456024255ea63f57cffd3af136",
+       "df7b59fca06743e181d0882567472a0b207fb5670deb675c4deba24ea24322e2",
+       "221f51d5c8a94eebb5354af46af36b2412259f399d7afe12d506236b6f4d0c39",
+       "e5ec39422f5a3d3b05a35af02fc265374c7188727f53b431400637c0f940d836",
+       "e424da12c16170a13f38468ca312157ff5f6d23b474a57b04b5bdf6056b6925e",
+       "50a3dd6ae05e5dcc636a46697d02bdee7a26af86b9a2cfa10e18afe0960d5bd6",
+       "4c5b391d7c715ae68356e3ca98bf4b9bfac2d1de1577e31e19411db016cc25c6",
+       "016508e9f07828b8a5144e83b0c683141d35d12453094008aaac8728ba825bf1",
+       "f36090396f12aea35474b6e8c8422406772db0d2d06a536beec9b6e7723fb27e"
+      ],
+      "measured_from": 11,
+      "pairing_sha256": "ba746c29f0ffa90a5ba1d6efce1e942cff4e24fab5df9299d4ff5fdb2678b433",
+      "tool_uses": 11,
+      "tool_runs": 10,
+      "permission_checks": 11,
+      "approvals": 11,
+      "approved": 10,
+      "metrics": {
+       "cache_bytes": {
+        "kind": "estimated",
+        "value": 244773,
+        "unit": "bytes"
+       },
+       "cache_read_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "cache_write_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "checkpoint_hits": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "context_tokens_estimate": {
+        "kind": "estimated",
+        "value": 4304,
+        "unit": "tokens"
+       },
+       "cost_micro_usd": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "micro_usd"
+       },
+       "decode_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "generation_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "input_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "memory_bytes": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "bytes"
+       },
+       "model_calls": {
+        "kind": "measured",
+        "value": 2,
+        "unit": "count"
+       },
+       "model_time_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "output_tokens": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "tokens"
+       },
+       "prefill_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "reusable_prefix_bytes": {
+        "kind": "estimated",
+        "value": 19993,
+        "unit": "bytes"
+       },
+       "ttft_us": {
+        "kind": "unknown",
+        "value": null,
+        "unit": "us"
+       },
+       "wall_us": {
+        "kind": "measured",
+        "value": 1000,
+        "unit": "us"
+       }
+      }
+     }
+    ],
+    "metrics": {
+     "cache_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 244773,
+      "p95": 244773
+     },
+     "cache_read_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "cache_write_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "checkpoint_hits": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "context_tokens_estimate": {
+      "kind": "estimated",
+      "unit": "tokens",
+      "unknown": 0,
+      "n": 2,
+      "median": 4304,
+      "p95": 4304
+     },
+     "cost_micro_usd": {
+      "kind": "unknown",
+      "unit": "micro_usd",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "decode_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "generation_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "input_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "memory_bytes": {
+      "kind": "unknown",
+      "unit": "bytes",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "model_calls": {
+      "kind": "measured",
+      "unit": "count",
+      "unknown": 0,
+      "n": 2,
+      "median": 2,
+      "p95": 2
+     },
+     "model_time_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "output_tokens": {
+      "kind": "unknown",
+      "unit": "tokens",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "prefill_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "reusable_prefix_bytes": {
+      "kind": "estimated",
+      "unit": "bytes",
+      "unknown": 0,
+      "n": 2,
+      "median": 19993,
+      "p95": 19993
+     },
+     "ttft_us": {
+      "kind": "unknown",
+      "unit": "us",
+      "unknown": 2,
+      "n": 0,
+      "median": null,
+      "p95": null
+     },
+     "wall_us": {
+      "kind": "measured",
+      "unit": "us",
+      "unknown": 0,
+      "n": 2,
+      "median": 1000,
+      "p95": 1000
+     }
+    }
+   }
+  ]
+ },
+ "gates": [
+  {
+   "name": "manifest_compatible",
+   "status": "pass"
+  },
+  {
+   "name": "baseline_default_off",
+   "status": "pass"
+  },
+  {
+   "name": "samples_ok",
+   "status": "pass"
+  },
+  {
+   "name": "requests_identical",
+   "status": "pass"
+  },
+  {
+   "name": "pairing_identical",
+   "status": "pass"
+  },
+  {
+   "name": "authorization_identical",
+   "status": "pass"
+  },
+  {
+   "name": "terminal_identical",
+   "status": "pass"
+  },
+  {
+   "name": "metric_provenance",
+   "status": "pass"
+  }
+ ]
+}

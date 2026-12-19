@@ -1,0 +1,127 @@
+package ctxbench
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mkilijanek/Norma/eval"
+	"github.com/mkilijanek/Norma/llm"
+	"github.com/mkilijanek/Norma/llm/llamaserver"
+)
+
+// Live-mode environment variables. Live mode runs only when EnvLive is "1"
+// and every other required variable is set; none has a default.
+const (
+	EnvLive      = "NORMA_CTXBENCH_LIVE"      // must be "1"
+	EnvFormat    = "NORMA_CTXBENCH_FORMAT"    // anthropic | openai | openai-responses | llama-server
+	EnvBaseURL   = "NORMA_CTXBENCH_BASE_URL"  // provider endpoint
+	EnvModel     = "NORMA_CTXBENCH_MODEL"     // model name as served
+	EnvAPIKey    = "NORMA_CTXBENCH_API_KEY"   // optional (local servers need none)
+	EnvSamples   = "NORMA_CTXBENCH_SAMPLES"   // samples per workload, >= 1
+	EnvWorkloads = "NORMA_CTXBENCH_WORKLOADS" // comma-separated names, e.g. r10-c4k-cold,r10-c4k-warm
+	EnvOutDir    = "NORMA_CTXBENCH_OUT"       // existing directory for the JSON reports
+
+	// llama-server only (llm/llamaserver), both optional.
+	EnvRevision        = "NORMA_CTXBENCH_REVISION"         // GGUF file digest (llamaserver.Config.Revision)
+	EnvSlotCheckpoints = "NORMA_CTXBENCH_SLOT_CHECKPOINTS" // "1" enables llamaserver.Config.SlotCheckpoints
+)
+
+// FormatLlamaServer selects the llm/llamaserver adapter in live mode. Its
+// BaseURL is the server root (the adapter appends /v1 for generation).
+const FormatLlamaServer llm.Format = "llama-server"
+
+// ErrLiveDisabled is returned by LiveFromEnv when EnvLive is not "1".
+var ErrLiveDisabled = errors.New("ctxbench: live mode disabled (" + EnvLive + " is not 1)")
+
+// LiveSettings is a parsed live-mode configuration. APIKey is a credential:
+// it is never written to a report, a manifest or an error.
+type LiveSettings struct {
+	Format    llm.Format
+	BaseURL   string
+	Model     string
+	APIKey    string
+	Samples   int
+	Workloads []Workload
+	OutDir    string
+	// Revision and SlotCheckpoints configure FormatLlamaServer only.
+	Revision        string
+	SlotCheckpoints bool
+}
+
+// LiveFromEnv reads the live-mode settings through getenv (os.Getenv in
+// practice). It returns ErrLiveDisabled unless EnvLive is "1", and an error
+// naming the first missing or invalid variable (never its value) otherwise.
+func LiveFromEnv(getenv func(string) string) (LiveSettings, error) {
+	if getenv(EnvLive) != "1" {
+		return LiveSettings{}, ErrLiveDisabled
+	}
+	s := LiveSettings{
+		Format:  llm.Format(getenv(EnvFormat)),
+		BaseURL: getenv(EnvBaseURL),
+		Model:   getenv(EnvModel),
+		APIKey:  getenv(EnvAPIKey),
+		OutDir:  getenv(EnvOutDir),
+
+		Revision:        getenv(EnvRevision),
+		SlotCheckpoints: getenv(EnvSlotCheckpoints) == "1",
+	}
+	for _, req := range []struct{ name, val string }{
+		{EnvFormat, string(s.Format)}, {EnvBaseURL, s.BaseURL}, {EnvModel, s.Model},
+		{EnvSamples, getenv(EnvSamples)}, {EnvWorkloads, getenv(EnvWorkloads)}, {EnvOutDir, s.OutDir},
+	} {
+		if strings.TrimSpace(req.val) == "" {
+			return LiveSettings{}, fmt.Errorf("ctxbench: %s is required in live mode", req.name)
+		}
+	}
+	switch s.Format {
+	case llm.FormatAnthropic, llm.FormatOpenAI, llm.FormatOpenAIResponses, FormatLlamaServer:
+	default:
+		return LiveSettings{}, fmt.Errorf("ctxbench: %s must be anthropic, openai, openai-responses or llama-server", EnvFormat)
+	}
+	n, err := strconv.Atoi(getenv(EnvSamples))
+	if err != nil || n < 1 {
+		return LiveSettings{}, fmt.Errorf("ctxbench: %s must be an integer >= 1", EnvSamples)
+	}
+	s.Samples = n
+	for _, name := range strings.Split(getenv(EnvWorkloads), ",") {
+		w, err := ParseWorkload(strings.TrimSpace(name))
+		if err != nil {
+			return LiveSettings{}, fmt.Errorf("ctxbench: %s: %w", EnvWorkloads, err)
+		}
+		s.Workloads = append(s.Workloads, w)
+	}
+	if err := validateAll(s.Workloads); err != nil {
+		return LiveSettings{}, err
+	}
+	return s, nil
+}
+
+// Live returns the live-mode provider factory: a new provider per sample
+// with its telemetry sink set (a built-in adapter, or llamaserver.New for
+// FormatLlamaServer, whose metadata requests are bounded by one minute).
+func (s LiveSettings) Live() *Live {
+	return &Live{NewProvider: func(sink llm.TelemetrySink) (llm.Provider, error) {
+		if s.Format == FormatLlamaServer {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			return llamaserver.New(ctx, llamaserver.Config{BaseURL: s.BaseURL, APIKey: s.APIKey, Model: s.Model,
+				Revision: s.Revision, SlotCheckpoints: s.SlotCheckpoints, Telemetry: sink})
+		}
+		return llm.NewProvider(llm.Config{Format: s.Format, BaseURL: s.BaseURL, APIKey: s.APIKey, Model: s.Model, Telemetry: sink})
+	}}
+}
+
+// Manifest returns the environment manifest for a live run: the process
+// environment (eval.CaptureEnvironment), the wire format as Provider, the
+// model, and FixtureVersion. The endpoint and the key are not recorded.
+func (s LiveSettings) Manifest() *eval.Manifest {
+	m := eval.CaptureEnvironment()
+	m.Provider = string(s.Format)
+	m.Model = s.Model
+	m.FixtureVersion = FixtureVersion
+	return m
+}

@@ -31,6 +31,7 @@ Module path: `github.com/mkilijanek/Norma` · Go 1.26.12 or newer (the version i
 | `skill` | Named, reusable instruction packages loaded from `SKILL.md` files (YAML frontmatter — `name`/`description`/`license`/`compatibility`/`mcps` — plus a Markdown body). A `Skill` tool injects a chosen skill's procedure on demand as standing guidance that survives compaction, and can unlock a skill's declared MCP tools on invocation. |
 | `coordinator` | Coordinator mode: a top-level agent that decomposes work and delegates to isolated `worker` subagents — LLM-driven (Agent tool + system segment) or programmatic (`RunParallel` fan-out). |
 | `eval` | Offline agent evaluation: `Task` (input, setup, agent, grader), a `Runner` that runs repeated trials in fresh fixture directories, outcome graders that check files and tool calls rather than the final text, a `ScriptedProvider` that replays fixed model turns, and a versioned JSON `Report`. See [Agent evaluation](#agent-evaluation). |
+| `eval/ctxbench` | Context-reuse benchmark and release gates (NCE-011, partial): scripted 10/50/100-round workloads over 4k/16k/32k-token-scale contexts in cold, warm, edited, compacted and branched cases, run under a baseline (all context features off) and a candidate configuration, with per-sample metrics tagged measured, provider-reported, estimated or unknown (null), p50/p95, and deterministic gates. Live mode is explicit opt-in. See [Context reuse benchmark](#context-reuse-benchmark-and-release-gates-nce-011-partial). |
 | `repair` | Opt-in, host-controlled bounded generate–verify–repair loop: a caller-supplied `Generator` (e.g. `QueryGenerator` over `harness.Query`) and a deterministic `Verifier`, an explicit `MaxAttempts`, clipped feedback passed as data, and explicit outcomes (`verified`, `needs_repair`, `exhausted`, `infrastructure_error`, `canceled`). Optionally records progress in a `taskledger.Store`. See [Verify and repair loop](#verify-and-repair-loop). |
 | `agentcore` | The public entry point: a stateful `Session` whose `Prompt` streams the loop, plus a one-shot `Run`. Aggregates everything above, and optionally persists an append-only JSONL transcript so a session can be resumed (`Session.Resume`). Each transcript record is capped at `transcript.MaxRecordBytes` (64 MiB) on both write and read; an oversized record is rejected (`transcript.ErrRecordTooLarge`) without touching earlier data. An interrupted final record (crash or full disk mid-append) is dropped on load and truncated from the file before the next append, the preceding history is kept, and after `Session.Resume` it is reported by `Session.ResumeRecovery()`; a malformed record anywhere else fails with `transcript.ErrCorruptRecord`. A tool call in the resumed history with no recorded result (a crash after the tool ran but before its result was persisted, or a result record lost mid-history) is kept and paired with a synthetic error result stating its outcome is UNKNOWN; nothing is executed or retried, Resume does not write the synthetic results to the transcript, and the affected call IDs and tool names (never arguments) are reported by `Session.ResumeUnresolvedToolCalls()`. |
 
@@ -424,6 +425,76 @@ concurrent use.
   - Which individual operations llama.cpp's scheduler runs on the CPU is decided inside the server and cannot be seen or controlled through `llama-server`, so only whole-plan fallback is declared.
 - **Device failures** reach the adapter as an error answer or a broken stream. Either fails the request: nothing is retried on another device. The slot and checkpoint file are returned.
   - A stream that ends without a finish reason fails with `llamaserver.ErrIncompleteStream` rather than counting as a complete answer. This covers an SSE `error` frame, which the built-in OpenAI-compatible parser ignores.
+
+## Context reuse benchmark and release gates (NCE-011, partial)
+
+Package `eval/ctxbench` measures the opt-in context features (`Segmenter`,
+`Checkpoints`, `Cache`) against the default and decides, with deterministic
+release gates, whether they change anything they must not. It contains no
+measured numbers: real prefill, TTFT, decode, memory, cache-hit and cost
+figures still need runs on real hardware and models, and every feature stays
+off by default until the owner accepts those measurements.
+
+- **Workloads.** `Workload{Rounds, ContextTokens, Case}`, named like
+  `r10-c4k-warm` (`ParseWorkload`, `Matrix`, `StandardMatrix` = 10/50/100
+  rounds x 4k/16k/32k x 5 cases). The context is deterministic system-prompt
+  filler of about 4 characters per token, so it is a scale, not a tokenizer
+  count. Each workload calls one `Lookup` tool once per round; round 2 is always
+  denied by the approval callback, so the synthetic denied-result path is
+  covered. Cases:
+  - `cold`: the first query of a fresh session is measured.
+  - `warm`: a primed session, then a follow-up query on the unchanged history.
+  - `edited`: the follow-up history has its first user message edited.
+  - `compacted`: the follow-up comes after a compaction boundary and summary.
+  - `branched`: the follow-up runs as a branch with a forked checkpoint driver.
+- **Runs.** `Runner{Samples, Manifest, Live, Now}.Run(ctx, cfg, workloads)`
+  runs each workload `Samples` times through `harness.Query` (on top of
+  `eval.Runner`) under `Baseline()` (zero `Features`, all off) or a candidate
+  such as `Candidate()` (all on, 256 MiB cache). Keep the configuration out of
+  the `eval.Manifest`: both runs must share one manifest to be compared.
+- **Metrics** (`Sample.Metrics`, the measured query only) each carry a kind:
+  - `measured`: `wall_us`, `model_calls`, `checkpoint_hits`, and in live mode
+    the client-observed `ttft_us`, `generation_us`, `model_time_us` from
+    `llm.CallTelemetry`;
+  - `provider_reported`: `input_tokens`, `output_tokens`, and
+    `cache_read_tokens` / `cache_write_tokens` only when the response carried
+    the key;
+  - `estimated`: `reusable_prefix_bytes` (segment invalidation),
+    `cache_bytes` (`segment.CacheStats.Bytes`), `context_tokens_estimate`;
+  - `unknown`: value `null`, never `0`. A feature that is off, a figure the
+    provider did not report, and `prefill_us`, `decode_us`, `memory_bytes`
+    and `cost_micro_usd` (no source exists yet) are unknown.
+  Each `WorkloadReport.Metrics` entry gives `n`, nearest-rank `median` and
+  `p95` (`eval.NewStats`) over the known values and counts the unknown ones.
+  Reports are versioned (`FormatVersion`, `FixtureVersion`) and embed the
+  normalized `eval.Manifest`.
+- **Gates.** `Compare(baseline, candidate)` returns `Passed` and one result
+  per gate: `manifest_compatible`, `baseline_default_off`, `samples_ok`
+  (per-sample invariants: valid pairing, no tool run without approval, and in
+  scripted mode the expected calls, checks and denial), `requests_identical`
+  (SHA-256 of every request), `pairing_identical`, `authorization_identical`
+  (tool uses, runs, permission checks, approvals), `terminal_identical`, and
+  `metric_provenance` (every metric present, its kind allowed for it, `null`
+  exactly when unknown, and no provider or call-timing figure in scripted
+  mode).
+- **Scripted mode** (the default; `Runner.Live` nil) replays a fixed script
+  against an in-memory checkpointing fake, with no network. It runs in CI,
+  and `eval/ctxbench/testdata/scripted.golden.json` pins its reports. It
+  proves the gates, not performance.
+- **Live mode** is opt-in only. `Runner.Live.NewProvider(sink)` builds a fresh
+  provider per sample with its telemetry sink. `LiveFromEnv(os.Getenv)`
+  returns `ErrLiveDisabled` unless `NORMA_CTXBENCH_LIVE=1`, and then requires
+  `NORMA_CTXBENCH_FORMAT` (`anthropic`, `openai`, `openai-responses` or
+  `llama-server`), `_BASE_URL`, `_MODEL`, `_SAMPLES`, `_WORKLOADS` and `_OUT`,
+  with no defaults. `_API_KEY` is optional; for `llama-server`, `_REVISION`
+  (GGUF digest) and `_SLOT_CHECKPOINTS=1` are also optional. The manifest
+  records the format and model, never the endpoint or the key. A real model's
+  turns are not scripted, so `requests_identical` and `terminal_identical`
+  are `skip` (not pass) in live mode, and the pairing and authorization gates
+  check per-run invariants. `go test ./eval/ctxbench -run TestLive` writes
+  `baseline.json`, `candidate.json` and `comparison.json` to `_OUT`; it is
+  skipped without the variables. Slot files that `llama-server` checkpoints
+  leave in `--slot-save-path` are for the host to clean up.
 
 ## Streaming size limits
 
@@ -912,7 +983,8 @@ apart from errors (infrastructure, counted by class), plus terminal-reason
 counts and nearest-rank median and p95 of `elapsed_ms` and input+output tokens.
 Statistics only use samples that exist: trials without usage, or with usage
 that is all zero (none reported), are skipped, and with no samples the median
-and p95 are `null`. `Summary` shares `FormatVersion` with `Report`.
+and p95 are `null`. `Summary` shares `FormatVersion` with `Report`. `NewStats(samples)` applies the
+same nearest-rank statistics to a harness's own measurements.
 `Compatible(a, b)` lists the manifest fields that differ (every field except
 `commit`). A missing manifest is always incompatible. `Compare(base,
 candidate)` compares tasks present in both reports, and only when the manifests
