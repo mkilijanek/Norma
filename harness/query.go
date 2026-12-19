@@ -136,6 +136,19 @@ type QueryInput struct {
 	// session. Nil = off (default).
 	Segmenter *segment.Segmenter
 
+	// Checkpoints, when non-nil, drives the provider's optional checkpoint
+	// lifecycle (llm.Checkpointer; see segment.Checkpoints): after each
+	// successful model response it checkpoints the request just served, and it
+	// restores that checkpoint for the next request when the new request
+	// extends the exact same prefix, passing it to the model call through the
+	// context (llm.WithCheckpoint). Requests are never changed: each one is
+	// still sent complete and byte-identical, and every unsupported, stale,
+	// cancelled or failed step falls back to the plain call without retrying
+	// it or re-running a tool. It uses Segmenter's segmentation when one is
+	// set. Hold one per session and Close it when the session ends.
+	// Nil = off (default).
+	Checkpoints *segment.Checkpoints
+
 	// Settlement, when non-nil with a Prompt, runs a bounded wrap-up phase the
 	// moment a budget (MaxTurns/MaxDuration) is hit: it injects Prompt as a user
 	// turn and hides DisabledTools, so a budget-terminated run can checkpoint its
@@ -827,14 +840,21 @@ func (l *loop) requestMessages() []llm.Message {
 // hints the request alone does not carry: where the SystemReminder sits and,
 // on the default (non-ContextView) path after a compaction boundary, which
 // message opens the post-boundary working set. A ContextView projects the
-// history itself, so no summary hint is given for it.
-func (l *loop) observeSegments(req llm.CompletionRequest) {
-	if l.in.Segmenter == nil {
-		return
+// history itself, so no summary hint is given for it. Without a Segmenter
+// the request is still split (same hints) when Checkpoints needs it. The
+// result is zero when both are off.
+func (l *loop) observeSegments(req llm.CompletionRequest) segment.Segmentation {
+	if l.in.Segmenter == nil && l.in.Checkpoints == nil {
+		return segment.Segmentation{}
 	}
 	_, view := l.in.Compactor.(ContextView)
 	summary := !view && llm.LastBoundaryIndex(l.messages) >= 0
-	l.in.Segmenter.Observe(req, l.in.SystemReminder != "", summary)
+	reminder := l.in.SystemReminder != ""
+	if l.in.Segmenter != nil {
+		seg, _ := l.in.Segmenter.Observe(req, reminder, summary)
+		return seg
+	}
+	return segment.Split(req, segment.Options{Reminder: reminder, Summary: summary})
 }
 
 func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exec *streamExec, stopReason string, err error, consumerStopped, aborted bool) {
@@ -852,9 +872,12 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 		MaxTokens:        l.maxTokens(),
 		Temperature:      l.in.Temperature,
 	}
-	l.observeSegments(req)
+	seg := l.observeSegments(req)
+	// callCtx carries a restored checkpoint, if any, to this one model call;
+	// the request itself is unchanged and complete either way.
+	callCtx := l.in.Checkpoints.Prepare(l.ctx, seg)
 	if l.in.NonStreaming {
-		return l.completeAndExecute(req)
+		return l.completeAndExecute(callCtx, req, seg)
 	}
 	exec = newStreamExec(l)
 	acc := llm.NewAccumulator()
@@ -880,7 +903,7 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 		return exec.drain()
 	}
 
-	for ev, e := range l.deps.CallModel(l.ctx, req) {
+	for ev, e := range l.deps.CallModel(callCtx, req) {
 		if e != nil {
 			err = e
 			break
@@ -930,6 +953,7 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 	if err != nil {
 		return asst, exec, stopReason, err, false, false
 	}
+	l.in.Checkpoints.Commit(l.ctx, req, seg)
 	// Drain tools to completion (or synthesize on abort).
 	cs, ab := exec.finish()
 	if cs {
@@ -945,9 +969,9 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 // oblivious to which path produced it. Usage is folded into l.usage exactly as
 // the streaming accumulator does, so the loop's per-turn usage delta, KindUsage
 // emission, and recorder all see identical numbers.
-func (l *loop) completeAndExecute(req llm.CompletionRequest) (asst llm.Message, exec *streamExec, stopReason string, err error, consumerStopped, aborted bool) {
+func (l *loop) completeAndExecute(callCtx context.Context, req llm.CompletionRequest, seg segment.Segmentation) (asst llm.Message, exec *streamExec, stopReason string, err error, consumerStopped, aborted bool) {
 	exec = newStreamExec(l)
-	msg, sr, usage, cerr := l.deps.CallModelSync(l.ctx, req)
+	msg, sr, usage, cerr := l.deps.CallModelSync(callCtx, req)
 	// Failed atomic calls may still report billed usage. Retain it before
 	// surfacing the error, just like the streaming accumulator does.
 	l.usage.Add(usage)
@@ -955,6 +979,7 @@ func (l *loop) completeAndExecute(req llm.CompletionRequest) (asst llm.Message, 
 	if cerr != nil {
 		return asst, exec, "", cerr, false, false
 	}
+	l.in.Checkpoints.Commit(l.ctx, req, seg)
 	asst = msg
 	stopReason = sr
 	for _, b := range msg.Content {

@@ -118,6 +118,13 @@ type Options struct {
 	// unchanged. Nil = off.
 	Segmenter *segment.Segmenter
 
+	// Checkpoints, when non-nil, drives the provider's optional checkpoint
+	// lifecycle for every model request of the session (see
+	// harness.QueryInput.Checkpoints and segment.Checkpoints). Build it with
+	// segment.NewCheckpoints for the same Provider. Session.Close closes it,
+	// releasing the held checkpoint. Requests are unchanged. Nil = off.
+	Checkpoints *segment.Checkpoints
+
 	// OnWarn, when set, receives configuration warnings raised while building the
 	// session — misconfigurations the SDK works around rather than rejecting. The
 	// SDK writes nothing to stdout/stderr on its own, so a host that wants to see
@@ -510,7 +517,7 @@ func (s *Session) Close() error {
 		s.tasks.Cleanup()
 		s.tasks = nil
 	}
-	return nil
+	return s.opts.Checkpoints.Close()
 }
 
 // Messages returns the conversation history.
@@ -805,6 +812,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		Hooks:                   s.opts.Hooks,
 		Compactor:               s.compactor,
 		Segmenter:               s.opts.Segmenter,
+		Checkpoints:             s.opts.Checkpoints,
 		TokenBudget:             s.opts.TokenBudget,
 		EscalateMaxTokens:       s.opts.EscalateMaxTokens,
 		NonStreaming:            s.opts.NonStreaming,
