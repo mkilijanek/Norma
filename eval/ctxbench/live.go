@@ -24,6 +24,7 @@ const (
 	EnvSamples   = "NORMA_CTXBENCH_SAMPLES"   // samples per workload, >= 1
 	EnvWorkloads = "NORMA_CTXBENCH_WORKLOADS" // comma-separated names, e.g. r10-c4k-cold,r10-c4k-warm
 	EnvOutDir    = "NORMA_CTXBENCH_OUT"       // existing directory for the JSON reports
+	EnvSessions  = "NORMA_CTXBENCH_SESSIONS"  // optional: concurrent sessions per configuration, >= 1 (default 1)
 
 	// llama-server only (llm/llamaserver), both optional.
 	EnvRevision        = "NORMA_CTXBENCH_REVISION"         // GGUF file digest (llamaserver.Config.Revision)
@@ -33,6 +34,12 @@ const (
 // FormatLlamaServer selects the llm/llamaserver adapter in live mode. Its
 // BaseURL is the server root (the adapter appends /v1 for generation).
 const FormatLlamaServer llm.Format = "llama-server"
+
+// maxSessions bounds EnvSessions.
+const maxSessions = 64
+
+// SessionTag names session i (1-based) of a live run, for Runner.SessionTag.
+func SessionTag(i int) string { return "s" + strconv.Itoa(i) }
 
 // ErrLiveDisabled is returned by LiveFromEnv when EnvLive is not "1".
 var ErrLiveDisabled = errors.New("ctxbench: live mode disabled (" + EnvLive + " is not 1)")
@@ -47,6 +54,11 @@ type LiveSettings struct {
 	Samples   int
 	Workloads []Workload
 	OutDir    string
+	// Sessions is the number of sessions run concurrently against the
+	// server for each configuration (EnvSessions, default 1). Each session
+	// is its own Runner with its own SessionTag, so concurrent sessions do
+	// not share a prompt prefix.
+	Sessions int
 	// Revision and SlotCheckpoints configure FormatLlamaServer only.
 	Revision        string
 	SlotCheckpoints bool
@@ -87,6 +99,14 @@ func LiveFromEnv(getenv func(string) string) (LiveSettings, error) {
 		return LiveSettings{}, fmt.Errorf("ctxbench: %s must be an integer >= 1", EnvSamples)
 	}
 	s.Samples = n
+	s.Sessions = 1
+	if v := strings.TrimSpace(getenv(EnvSessions)); v != "" {
+		k, err := strconv.Atoi(v)
+		if err != nil || k < 1 || k > maxSessions {
+			return LiveSettings{}, fmt.Errorf("ctxbench: %s must be an integer from 1 to %d", EnvSessions, maxSessions)
+		}
+		s.Sessions = k
+	}
 	for _, name := range strings.Split(getenv(EnvWorkloads), ",") {
 		w, err := ParseWorkload(strings.TrimSpace(name))
 		if err != nil {

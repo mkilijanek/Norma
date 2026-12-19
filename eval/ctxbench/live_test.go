@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,7 +100,7 @@ func TestLiveFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Samples != 3 || len(s.Workloads) != 2 || s.Workloads[1].Case != CaseWarm || s.Format != llm.FormatOpenAI {
+	if s.Samples != 3 || s.Sessions != 1 || len(s.Workloads) != 2 || s.Workloads[1].Case != CaseWarm || s.Format != llm.FormatOpenAI {
 		t.Fatalf("settings = %+v", s)
 	}
 	m := s.Manifest()
@@ -122,6 +123,14 @@ func TestLiveFromEnv(t *testing.T) {
 			t.Errorf("missing %s: %v", k, err)
 		}
 	}
+	if s, err := LiveFromEnv(env(map[string]string{EnvSessions: " 4 "})); err != nil || s.Sessions != 4 {
+		t.Fatalf("sessions = %+v, %v", s.Sessions, err)
+	}
+	for _, v := range []string{"0", "-1", "x", "65"} {
+		if _, err := LiveFromEnv(env(map[string]string{EnvSessions: v})); err == nil || !strings.Contains(err.Error(), EnvSessions) {
+			t.Errorf("%s=%s: %v", EnvSessions, v, err)
+		}
+	}
 	for k, v := range map[string]string{EnvFormat: "gemini", EnvSamples: "0", EnvWorkloads: "r10-c4k-hot"} {
 		_, err := LiveFromEnv(env(map[string]string{k: v}))
 		if err == nil {
@@ -136,6 +145,92 @@ func TestLiveFromEnv(t *testing.T) {
 // prompts: it calls Lookup for each requested key in turn, then answers DONE.
 // It reports usage with a cached-token count, so live-mode plumbing for
 // telemetry and provider counters is exercised without a real model.
+// A SessionTag gives every sample, and every concurrent session, its own
+// system-prompt prefix and is recorded in the report; without it all samples
+// send the same prefix (the scripted goldens rely on that). Concurrent
+// sessions against one server each pass the gates.
+func TestLiveSessionTag(t *testing.T) {
+	var mu sync.Mutex
+	firstSystem := map[string]bool{}
+	srv := fakeOpenAI(t, false)
+	defer srv.Close()
+	rec := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+			if c, ok := req.Messages[0].Content.(string); ok {
+				mu.Lock()
+				firstSystem[strings.SplitN(c, ".", 2)[0]] = true
+				mu.Unlock()
+			}
+		}
+		pr, _ := http.NewRequest(r.Method, srv.URL+r.URL.Path, strings.NewReader(string(raw)))
+		pr.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(pr)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("content-type", resp.Header.Get("content-type"))
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer rec.Close()
+	s := LiveSettings{Format: llm.FormatOpenAI, BaseURL: rec.URL, Model: "fake", Samples: 2,
+		Workloads: Matrix([]int{2}, []int{256}, []Case{CaseCold})}
+	run := func(cfg Config, tag string) *Report {
+		r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: s.Live(), SessionTag: tag}
+		rep, err := r.Run(context.Background(), cfg, s.Workloads)
+		if err != nil {
+			t.Error(err)
+		}
+		return rep
+	}
+	if rep := run(Baseline(), ""); rep.SessionTag != "" || len(firstSystem) != 1 || !firstSystem["You are a benchmark agent"] {
+		t.Fatalf("untagged: tag %q, system prefixes %v", rep.SessionTag, firstSystem)
+	}
+	clear(firstSystem)
+	var wg sync.WaitGroup
+	reps := map[string][2]*Report{}
+	for i := 1; i <= 2; i++ {
+		tag := SessionTag(i)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b, c := run(Baseline(), tag), run(Candidate(), tag)
+			mu.Lock()
+			reps[tag] = [2]*Report{b, c}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	for tag, rc := range reps {
+		if rc[0] == nil || rc[1] == nil {
+			t.Fatalf("session %s: missing report", tag)
+		}
+		if rc[0].SessionTag != tag {
+			t.Errorf("report tag = %q, want %q", rc[0].SessionTag, tag)
+		}
+		mustPass(t, Compare(rc[0], rc[1]))
+	}
+	// 2 sessions x 2 samples, each with its own prefix.
+	want := []string{"Benchmark session s1, sample 1", "Benchmark session s1, sample 2", "Benchmark session s2, sample 1", "Benchmark session s2, sample 2"}
+	for _, p := range want {
+		if !firstSystem[p] {
+			t.Errorf("no request started with %q; saw %v", p, firstSystem)
+		}
+	}
+	if len(firstSystem) != len(want) {
+		t.Errorf("system prefixes = %v, want %v", firstSystem, want)
+	}
+}
+
 // fakeOpenAI is a scripted OpenAI-compatible server. With timings set, its
 // final frame also carries a llama-server style "timings" object (prefill
 // 1.5 ms, decode 2.25 ms per call).
@@ -280,8 +375,12 @@ func TestLiveModeServerTimings(t *testing.T) {
 
 // TestLive runs the benchmark against a real provider. It is skipped unless
 // NORMA_CTXBENCH_LIVE=1 and every required variable is set (see
-// LiveFromEnv); it never runs in CI. It writes baseline.json, candidate.json
-// and comparison.json to NORMA_CTXBENCH_OUT.
+// LiveFromEnv); it never runs in CI. Each configuration runs as
+// NORMA_CTXBENCH_SESSIONS concurrent sessions (default 1), each a Runner with
+// its own SessionTag; the baseline sessions all finish before the candidate
+// sessions start. With one session it writes baseline.json, candidate.json
+// and comparison.json to NORMA_CTXBENCH_OUT; with more, one set per session
+// with a -s<i> suffix.
 func TestLive(t *testing.T) {
 	s, err := LiveFromEnv(os.Getenv)
 	if errors.Is(err, ErrLiveDisabled) {
@@ -290,18 +389,28 @@ func TestLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reports := map[string]any{}
+	reports := map[string][]*Report{}
 	for _, cfg := range []Config{Baseline(), Candidate()} {
-		r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: s.Live()}
-		rep, err := r.Run(context.Background(), cfg, s.Workloads)
-		if err != nil {
-			t.Fatalf("%s: %v", cfg.Name, err)
+		reps := make([]*Report, s.Sessions)
+		errs := make([]error, s.Sessions)
+		var wg sync.WaitGroup
+		for i := range s.Sessions {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: s.Live(), SessionTag: SessionTag(i + 1)}
+				reps[i], errs[i] = r.Run(context.Background(), cfg, s.Workloads)
+			}()
 		}
-		reports[cfg.Name] = rep
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("%s session %d: %v", cfg.Name, i+1, err)
+			}
+		}
+		reports[cfg.Name] = reps
 	}
-	c := Compare(reports["baseline"].(*Report), reports["candidate"].(*Report))
-	reports["comparison"] = c
-	for name, v := range reports {
+	write := func(name string, v any) {
 		b, err := json.MarshalIndent(v, "", "  ")
 		if err != nil {
 			t.Fatal(err)
@@ -310,10 +419,21 @@ func TestLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, g := range c.Gates {
-		t.Logf("gate %s: %s %s", g.Name, g.Status, g.Detail)
-	}
-	if !c.Passed {
-		t.Error("release gates failed")
+	for i := range s.Sessions {
+		suffix := ""
+		if s.Sessions > 1 {
+			suffix = "-" + SessionTag(i+1)
+		}
+		base, cand := reports["baseline"][i], reports["candidate"][i]
+		c := Compare(base, cand)
+		write("baseline"+suffix, base)
+		write("candidate"+suffix, cand)
+		write("comparison"+suffix, c)
+		for _, g := range c.Gates {
+			t.Logf("session %d gate %s: %s %s", i+1, g.Name, g.Status, g.Detail)
+		}
+		if !c.Passed {
+			t.Errorf("session %d: release gates failed", i+1)
+		}
 	}
 }

@@ -524,12 +524,19 @@ off by default until the owner accepts those measurements.
   `NORMA_CTXBENCH_FORMAT` (`anthropic`, `openai`, `openai-responses` or
   `llama-server`), `_BASE_URL`, `_MODEL`, `_SAMPLES`, `_WORKLOADS` and `_OUT`,
   with no defaults. `_API_KEY` is optional; for `llama-server`, `_REVISION`
-  (GGUF digest) and `_SLOT_CHECKPOINTS=1` are also optional. The manifest
+  (GGUF digest) and `_SLOT_CHECKPOINTS=1` are also optional. `_SESSIONS=N`
+  (default 1, at most 64) runs each configuration as N concurrent sessions
+  against the same server, to measure slot and prompt-cache contention. All
+  baseline sessions finish before the candidate sessions start. In live mode
+  every sample's system prompt starts with a line naming its session and
+  sample (`Runner.SessionTag`), so no two samples share a prompt prefix, and
+  a server prompt cache cannot make a later `cold` sample warm. The manifest
   records the format and model, never the endpoint or the key. A real model's
   turns are not scripted, so `requests_identical` and `terminal_identical`
   are `skip` (not pass) in live mode, and the pairing and authorization gates
   check per-run invariants. `go test ./eval/ctxbench -run TestLive` writes
-  `baseline.json`, `candidate.json` and `comparison.json` to `_OUT`; it is
+  `baseline.json`, `candidate.json` and `comparison.json` to `_OUT` (with
+  `_SESSIONS` > 1, one set per session, suffixed `-s1`, `-s2`, ...); it is
   skipped without the variables. Slot files that `llama-server` checkpoints
   leave in `--slot-save-path` are for the host to clean up.
 

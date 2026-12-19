@@ -89,6 +89,14 @@ type Runner struct {
 	Now func() time.Time
 	// SampleTimeout bounds one sample (0 = none).
 	SampleTimeout time.Duration
+	// SessionTag, when set, starts every sample's system prompt with a line
+	// naming the tag and the sample number, so no two samples (and no two
+	// concurrent runs with different tags) share a prompt prefix on the
+	// server. Without it every sample sends the same prefix, and a server
+	// prompt cache carries it from one sample to the next, so only the first
+	// cold sample is really cold. Empty (the default) leaves the prompt as
+	// it was; scripted reports do not depend on it.
+	SessionTag string
 
 	// wrap, when set (tests only), wraps the provider the loop calls.
 	wrap func(llm.Provider) llm.Provider
@@ -101,6 +109,7 @@ type Report struct {
 	Mode           Mode             `json:"mode"`
 	Config         Config           `json:"config"`
 	Manifest       *eval.Manifest   `json:"manifest,omitempty"`
+	SessionTag     string           `json:"session_tag,omitempty"`
 	Samples        int              `json:"samples"`
 	Workloads      []WorkloadReport `json:"workloads"`
 }
@@ -193,7 +202,7 @@ func (r *Runner) Run(ctx context.Context, cfg Config, workloads []Workload) (*Re
 	if erep == nil {
 		return nil, err
 	}
-	rep := &Report{FormatVersion: FormatVersion, FixtureVersion: FixtureVersion, Mode: mode, Config: cfg, Manifest: erep.Manifest, Samples: max(r.Samples, 1), Workloads: []WorkloadReport{}}
+	rep := &Report{FormatVersion: FormatVersion, FixtureVersion: FixtureVersion, Mode: mode, Config: cfg, Manifest: erep.Manifest, SessionTag: r.SessionTag, Samples: max(r.Samples, 1), Workloads: []WorkloadReport{}}
 	for i, tr := range erep.Tasks {
 		wr := WorkloadReport{Name: tr.Task, Workload: workloads[i], Samples: []Sample{}}
 		for _, res := range tr.Results {
@@ -531,6 +540,9 @@ func (r *Runner) sample(ctx context.Context, f Features, w Workload, fx *eval.Fi
 
 	cnt := &counters{}
 	sys := system(w.ContextTokens)
+	if r.SessionTag != "" {
+		sys[0] = fmt.Sprintf("Benchmark session %s, sample %d. ", r.SessionTag, fx.Trial) + sys[0]
+	}
 	query := func(msgs []llm.Message, sg *segment.Segmenter, cp *segment.Checkpoints, maxTurns int) (*harness.Terminal, error) {
 		in := harness.QueryInput{
 			Provider:       loopProvider,
