@@ -883,7 +883,10 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 		}
 		acc.Add(ev)
 	}
-	if !finalizeTool() {
+	// A stream that failed mid tool_use (dropped connection, oversized SSE
+	// frame) leaves that call's arguments incomplete: never emit or dispatch
+	// it. The caller drops the whole assistant message on error.
+	if err == nil && !finalizeTool() {
 		return asst, exec, "", nil, true, false
 	}
 	l.usage.Add(acc.Usage)
