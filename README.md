@@ -480,3 +480,52 @@ nothing changes and no new User-Agent is introduced. The value must be
 non-empty, at most 256 bytes and free of control characters, or the tool is
 rejected as misconfigured. The ddgs endpoint blocks obviously automated clients,
 so a non-browser value may be refused by it.
+
+## Tool contract lint (opt-in)
+
+`tool.LintTools(tools)` checks tool contracts before you register them and
+returns `[]tool.LintDiagnostic` (tool, `Severity`, stable `Code`, schema `Path`,
+actionable `Message`); `tool.LintErrors` keeps only the errors. Pass it the same
+slice you hand to `NewRegistry` or `agentcore.Options.Tools`: duplicates are
+found on the list, since `Registry.Add` keeps replacing a same-named tool. Lint
+never changes the tools or the registry and never runs a tool; it reads only
+`Name`, `Description` and `InputSchema`. Output is deterministic.
+
+Errors: `nil-tool`, `invalid-name` (outside `^[A-Za-z0-9_-]{1,64}$`),
+`duplicate-name`, `name-case-collision`, `missing-description`,
+`duplicate-description`, `missing-schema`, `root-not-object`,
+`unsupported-type` (anything but object/string/number/integer/boolean/array,
+including `["string","null"]` unions), `unsupported-keyword` (anything outside
+`type`, `properties`, `required`, `items`, `description`, `title`, `enum`,
+`default`, `examples`, `minimum`, `maximum`, `minLength`, `maxLength`,
+`minItems`, `maxItems`, `format`, `pattern`, `additionalProperties`; e.g.
+`oneOf`, `anyOf`, `allOf`, `not`, `$ref`), `malformed-schema` and
+`required-not-declared`. Warning: `missing-property-description` (top-level
+properties). Only `type`, `properties`, `required` and `items` are enforced by
+`ValidateInput`; the other supported keywords are guidance for the model, so a
+tool still checks its own ranges and enums. Lint finds mechanical problems only:
+it cannot tell that two differently worded tools do the same job.
+
+`ValidateInput` now enforces a `required` list written as a Go `[]string`, as
+it already did for `[]any`. This affects `sleep` (`seconds`), `shell_open`
+(`command`) and `shell_send`/`shell_read`/`shell_close` (`session_id`): a call
+missing those arguments is now rejected by the harness instead of reaching the
+tool. No other built-in schema uses `[]string`.
+
+Authoring checklist for tools a small model must pick correctly:
+
+- One job per tool; the description says what it does, when to use it (and
+  when not), and what it returns.
+- State units and ranges in parameter descriptions (`"Seconds to wait, 1-3600."`)
+  and give a concrete example value.
+- Quote an example call and the exact error text the tool returns for bad input.
+- Keep names distinct beyond letter case, and descriptions distinct.
+- Stay inside the supported schema subset; declare every `required` name in
+  `properties`.
+- Leave `ReadOnly`, `Concurrent` and `Permissions` unset unless the tool really
+  is safe: `Build`'s defaults are fail-closed.
+
+`internal/toolfixtures` holds a clean reference toolset, an ambiguous toolset
+whose lint diagnostics are pinned, and scripted selection cases
+(`testdata/selection.json`) replayed offline through `harness.Query`. No live
+model is called.
