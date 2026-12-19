@@ -71,6 +71,21 @@ type Config struct {
 	// MaxDuration is a per-worker wall-clock cap (subagent.Definition.MaxDuration);
 	// zero, the default, is no limit.
 	MaxDuration time.Duration
+	// ResolveScope, when non-nil, gives each RunParallel task its own working
+	// directory, execution backend and access class (see Scope), and RunParallel
+	// then admits tasks per scope: read-only tasks share a scope, an exclusive
+	// one runs alone in it, and unclassified tasks are admitted as exclusive
+	// (or refused, under StrictScopes).
+	// Every worker keeps the coordinator's permission rules, protected paths,
+	// read confinement and resource enforcement. Nil, the default, changes
+	// nothing. This is coordination inside one process, not a sandbox: the
+	// isolation a scope has is the isolation its directory and backend provide.
+	ResolveScope ScopeResolver
+	// StrictScopes makes RunParallel refuse (ErrScopeRejected, never run) a task
+	// whose access is unclassified, instead of admitting it as exclusive. With
+	// no ResolveScope every task is unclassified and refused. A ResolveScope
+	// error refuses its task in either mode.
+	StrictScopes bool
 }
 
 func (c *Config) workerPrompt() []string {
@@ -164,13 +179,23 @@ type Result struct {
 // a result with subagent.StatusSkipped and an Err wrapping ctx.Err(), and
 // RunParallel returns after the workers already started have settled. A task
 // refused by Budget is likewise StatusSkipped, with subagent.ErrBudgetExhausted.
+//
+// With ResolveScope or StrictScopes set, tasks are admitted per scope (see
+// Scope): conflicting mutators never overlap, compatible tasks still run
+// concurrently up to MaxParallel, and a task that fails, is rejected or is
+// canceled frees its scope for the next one. A task whose scope is refused is
+// StatusFailed with ErrScopeRejected; one still waiting for its scope or a
+// slot when ctx is done is StatusSkipped, as above.
 func (c *Config) RunParallel(ctx context.Context, tasks []string) []Result {
 	cfg := c.subagentConfig()
-	results := make([]Result, len(tasks))
 	limit := c.MaxParallel
 	if limit <= 0 {
 		limit = 4
 	}
+	if c.ResolveScope != nil || c.StrictScopes {
+		return c.runScoped(ctx, cfg, tasks, limit)
+	}
+	results := make([]Result, len(tasks))
 	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for i, task := range tasks {
@@ -195,18 +220,7 @@ func (c *Config) RunParallel(ctx context.Context, tasks []string) []Result {
 		go func(i int, task string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			// Capture this worker's outcome through a per-run copy of the config,
-			// still forwarding it to the host's OnOutcome.
-			var outcome subagent.Outcome
-			wcfg := cfg
-			wcfg.OnOutcome = func(o subagent.Outcome) {
-				outcome = o
-				if c.OnOutcome != nil {
-					c.OnOutcome(o)
-				}
-			}
-			out, err := subagent.Run(ctx, wcfg, "worker", task, c.WorkingDir)
-			results[i] = Result{Task: task, Output: out, Err: err, Outcome: outcome}
+			results[i] = c.runWorker(ctx, cfg, task, c.WorkingDir)
 		}(i, task)
 	}
 	wg.Wait()
@@ -226,4 +240,19 @@ func (c *Config) skipped(task string, cause error) Result {
 		c.OnOutcome(o)
 	}
 	return Result{Task: task, Err: o.Err, Outcome: o}
+}
+
+// runWorker runs one worker in dir and captures its outcome through a per-run
+// copy of cfg, still forwarding it to the host's OnOutcome.
+func (c *Config) runWorker(ctx context.Context, cfg subagent.Config, task, dir string) Result {
+	var outcome subagent.Outcome
+	wcfg := cfg
+	wcfg.OnOutcome = func(o subagent.Outcome) {
+		outcome = o
+		if c.OnOutcome != nil {
+			c.OnOutcome(o)
+		}
+	}
+	out, err := subagent.Run(ctx, wcfg, "worker", task, dir)
+	return Result{Task: task, Output: out, Err: err, Outcome: outcome}
 }

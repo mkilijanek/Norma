@@ -269,6 +269,50 @@ value the host owns, not a global; use one per independent run.
   call, so it attributes tokens but is not a ceiling: a Budget has no token
   limit and does not stop a call before inference.
 
+## Worker execution scopes
+
+By default `RunParallel` gives every worker the same `WorkingDir`, tools and
+`Exec` backend, so concurrent workers that mutate files can conflict. Set
+`coordinator.Config.ResolveScope` to let the host choose, per task, a
+`coordinator.Scope`:
+
+- `WorkingDir` and `Exec`: the task's directory and backend. Empty or nil
+  inherits the coordinator's. A scope cannot swap a configured backend for local
+  execution, and a selected backend that fails is reported, never retried on the
+  host.
+- `Access`: `AccessReadOnly` or `AccessExclusive`, the host's classification.
+  The zero value `AccessUnknown` is admitted as exclusive, or refused when
+  `StrictScopes` is set (`ErrScopeRejected`, the worker never runs; with strict
+  scopes and no resolver every task is refused).
+- `IsolationKey`: the host's explicit claim that this scope is isolated from
+  scopes with other keys (for example a checkout or VM the host prepared).
+  Tasks are admitted per key: read-only tasks share it, an exclusive task holds
+  it alone, different keys never wait for each other. Empty is the shared
+  default scope, whatever the `WorkingDir`; the SDK never infers isolation from
+  paths and cannot verify the claim. `StrictScopes` refuses a key on a scope
+  that overrides neither `WorkingDir` nor `Exec`, since such a task would share
+  both with the coordinator.
+- `Release`: called once when the task is done with the scope (ran, failed,
+  was rejected or canceled), before the scope is admitted to the next task.
+
+The resolver runs for every task up front, concurrently and not bounded by
+`MaxParallel`, so a host that provisions a checkout there provisions all of
+them at once. A resolver error refuses the task (`failed`, `ErrScopeRejected`;
+no fallback to the default scope, and `Release` of a scope returned with the
+error is not called). A failed or canceled task frees its scope; a task still
+waiting for its scope or a slot when the context is done is `skipped` without
+running, as in unscoped `RunParallel`. A `Budget` still admits every worker. Every worker keeps the coordinator's permission
+rules, protected paths (relative entries are also kept resolved against the
+coordinator's `WorkingDir`), read confinement and resource enforcement. With
+`ResolveScope` nil and `StrictScopes` false, `RunParallel` is unchanged. The
+SDK creates no worktree, directory, container or VM. Workers the model starts
+through `AgentTool` are not admitted this way.
+
+This is coordination inside one process, not a sandbox. `AccessReadOnly` is not
+enforced by the SDK, and a scope is only as isolated as the directory and
+execution backend the host gave it; real isolation comes from the backend (see
+Execution backend).
+
 ## NOA summaries and skill arguments
 
 - NOA summary messages carry their data as JSON under a header the SDK owns;
