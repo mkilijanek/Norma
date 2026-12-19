@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,10 @@ func runTC(t *testing.T, tl CoreTool, tc *ToolContext, in any) Result {
 
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
-	m, err := NewManager("test-" + t.Name())
+	// The session directory lives under the shared per-user temp base, so the
+	// name carries the pid: concurrent `go test` processes (for example two
+	// checkouts) must not share it, or one's Cleanup removes the other's files.
+	m, err := NewManager(fmt.Sprintf("test-%s-%d", t.Name(), os.Getpid()))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -50,9 +54,10 @@ func waitTerminal(t *testing.T, m *Manager, id string) TaskInfo {
 // carrying the output-file path (not the output itself).
 func TestManagerSpawnCompleteNotifies(t *testing.T) {
 	m := newTestManager(t)
-	// Output ("42") deliberately differs from the command text so we can assert the
-	// notification carries the path, not the output.
-	task, err := m.Spawn(SpawnSpec{Command: `expr 6 \* 7`})
+	// Output ("zqxv") deliberately differs from the command text so we can assert
+	// the notification carries the path, not the output. It is not numeric, so it
+	// cannot appear by chance in the output path (which carries the pid).
+	task, err := m.Spawn(SpawnSpec{Command: `printf '%s%s\n' zq xv`})
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
@@ -62,7 +67,7 @@ func TestManagerSpawnCompleteNotifies(t *testing.T) {
 		t.Fatalf("status=%s exit=%d", info.Status, info.ExitCode)
 	}
 	out, err := m.Output(task.ID, 0)
-	if err != nil || !strings.Contains(out, "42") {
+	if err != nil || !strings.Contains(out, "zqxv") {
 		t.Fatalf("output=%q err=%v", out, err)
 	}
 	notes := m.DrainNotifications()
@@ -72,7 +77,7 @@ func TestManagerSpawnCompleteNotifies(t *testing.T) {
 	if !strings.Contains(notes[0].String(), task.OutputPath) {
 		t.Fatalf("notification should carry the output path: %s", notes[0].String())
 	}
-	if strings.Contains(notes[0].String(), "42") {
+	if strings.Contains(notes[0].String(), "zqxv") {
 		t.Fatalf("notification must NOT carry the output content: %s", notes[0].String())
 	}
 	// Drained once; nothing left.
