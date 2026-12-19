@@ -114,7 +114,12 @@ func (s *Store) Scan() ([]Memory, error) {
 			out = append(out, m)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].ModTime.Equal(out[j].ModTime) {
+			return out[i].ModTime.After(out[j].ModTime)
+		}
+		return out[i].Path < out[j].Path // equal times: stable order by file
+	})
 	return out, nil
 }
 

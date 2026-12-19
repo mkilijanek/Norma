@@ -335,6 +335,17 @@ type MemoryOptions struct {
 	MaxInject int
 	// IncludeIndexInPrompt adds the memory index to the system prompt.
 	IncludeIndexInPrompt bool
+	// MaxInjectBytes, when > 0, caps the auto-injected memory block at this
+	// many bytes (never exceeded) and renders it with memory.RenderInjection: each record carries its name,
+	// file, type and saved time, its content is quoted as data, and clipped or
+	// omitted records are named so RecallMemory can read them in full. 0 keeps
+	// the unbounded memory.RenderForInjection block.
+	MaxInjectBytes int
+	// MaxIndexBytes, when > 0, caps the memory index segment of the system
+	// prompt (with IncludeIndexInPrompt) at this many bytes via
+	// memory.Store.SystemSegmentLimit, which also quotes the index as data.
+	// 0 keeps the unbounded memory.Store.SystemSegment.
+	MaxIndexBytes int
 }
 
 // Session is a long-lived conversation. Call Prompt repeatedly; state
@@ -704,7 +715,13 @@ func (s *Session) system() []string {
 	out := append([]string(nil), s.opts.SystemPrompt...)
 	out = append(out, s.opts.AppendSystemPrompt...)
 	if s.opts.Memory != nil && s.opts.Memory.Store != nil && s.opts.Memory.IncludeIndexInPrompt {
-		out = append(out, s.opts.Memory.Store.SystemSegment())
+		if s.opts.Memory.MaxIndexBytes > 0 {
+			if seg := s.opts.Memory.Store.SystemSegmentLimit(s.opts.Memory.MaxIndexBytes); seg != "" {
+				out = append(out, seg)
+			}
+		} else {
+			out = append(out, s.opts.Memory.Store.SystemSegment())
+		}
 	}
 	return out
 }
@@ -730,7 +747,13 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 			max = 3
 		}
 		if mems := s.opts.Memory.Store.Relevant(input, max); len(mems) > 0 {
-			input = input + "\n\n" + memory.RenderForInjection(mems, time.Now())
+			if s.opts.Memory.MaxInjectBytes > 0 {
+				if block, _ := memory.RenderInjection(mems, time.Now(), s.opts.Memory.MaxInjectBytes); block != "" {
+					input = input + "\n\n" + block
+				}
+			} else {
+				input = input + "\n\n" + memory.RenderForInjection(mems, time.Now())
+			}
 		}
 	}
 

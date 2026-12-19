@@ -48,7 +48,8 @@ func score(m Memory, tokens []string) int {
 }
 
 // Relevant returns up to max memories scored against the query (keyword match on
-// name/description/content), most relevant first, recency breaking ties.
+// name/description/content), most relevant first, recency breaking ties and
+// then name and file, so the order is deterministic.
 func (s *Store) Relevant(query string, max int) []Memory {
 	mems, _ := s.Scan()
 	tokens := tokenize(query)
@@ -69,7 +70,15 @@ func (s *Store) Relevant(query string, max int) []Memory {
 		if ranked[i].s != ranked[j].s {
 			return ranked[i].s > ranked[j].s
 		}
-		return ranked[i].m.ModTime.After(ranked[j].m.ModTime)
+		if !ranked[i].m.ModTime.Equal(ranked[j].m.ModTime) {
+			return ranked[i].m.ModTime.After(ranked[j].m.ModTime)
+		}
+		// Stable identity last, so equal scores and times order the same way
+		// on every call (Scan's order is not stable for equal times).
+		if ranked[i].m.Name != ranked[j].m.Name {
+			return ranked[i].m.Name < ranked[j].m.Name
+		}
+		return ranked[i].m.Path < ranked[j].m.Path
 	})
 	out := make([]Memory, 0, max)
 	for i, r := range ranked {
@@ -112,6 +121,8 @@ func (s *Store) SystemSegment() string {
 }
 
 // RenderForInjection formats memories as context to inject before a user turn.
+// It includes every memory's full content; RenderInjection is the bounded form
+// with provenance and quoting.
 func RenderForInjection(mems []Memory, now time.Time) string {
 	if len(mems) == 0 {
 		return ""
