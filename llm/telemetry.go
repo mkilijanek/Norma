@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"iter"
+	"math"
 	"strings"
 	"time"
 )
@@ -21,8 +22,10 @@ import (
 //     keys (CacheReadReported / CacheWriteReported);
 //   - client-observed timing: durations measured on the caller's clock. They
 //     include network, queueing and server prefill and are never billed
-//     figures; server-side prefill and decode times are not reported by these
-//     wire formats and stay unknown;
+//     figures;
+//   - server-reported timing: CallTelemetry.ServerTimings, the prefill and
+//     decode times an OpenAI-compatible llama.cpp llama-server sends in its
+//     "timings" object. Other servers do not send it and it stays nil;
 //   - local estimates are never produced here (see compaction.EstimateTokens).
 //
 // A record is fixed-size and carries no secret and no content: no URL, header,
@@ -111,6 +114,27 @@ type CallTelemetry struct {
 	// reported"), CapabilityUnknown when the response carried no usage.
 	CacheReadReported  Capability `json:"cache_read_reported"`
 	CacheWriteReported Capability `json:"cache_write_reported"`
+
+	// ServerTimings is the server's own report of prefill and decode time,
+	// when the response carried one (FormatOpenAI against llama.cpp's
+	// llama-server, which adds a "timings" object). nil means not reported.
+	ServerTimings *ServerTimings `json:"server_timings,omitempty"`
+}
+
+// ServerTimings are server-side timings for one call, as the server reported
+// them (llama.cpp llama-server "timings": prompt_n, prompt_ms, predicted_n,
+// predicted_ms). They are not measured on the caller's clock and exclude
+// network and queueing.
+type ServerTimings struct {
+	// PrefillTokens is the number of prompt tokens the server evaluated
+	// (prompt_n); tokens served from its prompt cache are not counted.
+	PrefillTokens int64 `json:"prefill_tokens"`
+	// Prefill is the server's prompt-evaluation time (prompt_ms).
+	Prefill time.Duration `json:"prefill"`
+	// DecodeTokens is the number of tokens generated (predicted_n).
+	DecodeTokens int64 `json:"decode_tokens"`
+	// Decode is the server's generation time (predicted_ms).
+	Decode time.Duration `json:"decode"`
 }
 
 // telemetryNow is the telemetry clock; tests replace it.
@@ -164,6 +188,51 @@ func (tr *callTrace) emptyRetry() {
 	}
 	tr.rec.EmptyRetries++
 	tr.rec.CacheReadReported, tr.rec.CacheWriteReported = CapabilityUnknown, CapabilityUnknown
+	tr.rec.ServerTimings = nil
+}
+
+// maxServerTimingMS bounds a reported time (one day); larger or malformed
+// values are treated as not reported.
+const maxServerTimingMS = 24 * 60 * 60 * 1000
+
+// sawTimings inspects one raw OpenAI-format response body or SSE frame for a
+// llama-server "timings" object. All four fields must be present, finite and
+// non-negative, or the frame is ignored. A later frame replaces an earlier
+// one (llama-server sends cumulative timings, in the final frame by default).
+func (tr *callTrace) sawTimings(data string) {
+	if tr == nil || !strings.Contains(data, `"timings"`) {
+		return
+	}
+	var f struct {
+		Timings *struct {
+			PromptN     *float64 `json:"prompt_n"`
+			PromptMS    *float64 `json:"prompt_ms"`
+			PredictedN  *float64 `json:"predicted_n"`
+			PredictedMS *float64 `json:"predicted_ms"`
+		} `json:"timings"`
+	}
+	if json.Unmarshal([]byte(data), &f) != nil || f.Timings == nil {
+		return
+	}
+	t := f.Timings
+	if t.PromptN == nil || t.PromptMS == nil || t.PredictedN == nil || t.PredictedMS == nil {
+		return
+	}
+	for _, v := range []float64{*t.PromptN, *t.PredictedN} {
+		if v < 0 || v > math.MaxInt32 || v != math.Trunc(v) {
+			return
+		}
+	}
+	for _, v := range []float64{*t.PromptMS, *t.PredictedMS} {
+		if !(v >= 0 && v <= maxServerTimingMS) { // also rejects NaN
+			return
+		}
+	}
+	ms := func(v float64) time.Duration { return time.Duration(v * float64(time.Millisecond)) }
+	tr.rec.ServerTimings = &ServerTimings{
+		PrefillTokens: int64(*t.PromptN), Prefill: ms(*t.PromptMS),
+		DecodeTokens: int64(*t.PredictedN), Decode: ms(*t.PredictedMS),
+	}
 }
 
 // sawUsage inspects one raw response body or SSE frame for the provider's

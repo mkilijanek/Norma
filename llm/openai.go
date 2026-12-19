@@ -358,6 +358,7 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 					break
 				}
 				tr.sawUsage(data)
+				tr.sawTimings(data)
 				evs, sr, u, ok := parseOpenAIFrame(data, started)
 				if sr != "" {
 					stopReason = sr
@@ -430,6 +431,7 @@ func (p *openaiProvider) Complete(ctx context.Context, req CompletionRequest) (M
 		}
 		if tr := traceFrom(ctx); tr != nil {
 			tr.sawUsage(string(raw))
+			tr.sawTimings(string(raw))
 		}
 		msg, stop, usage, perr := parseOpenAIResponse(raw)
 		if perr != nil {
