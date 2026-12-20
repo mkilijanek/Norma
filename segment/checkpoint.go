@@ -67,6 +67,7 @@ type Checkpoints struct {
 	cache   *Cache
 	session string
 	cur     *cacheEntry
+	commits int // Commit calls on this cache-backed session (CacheOptions.TailEvery)
 }
 
 // NewCheckpoints returns a session-scoped driver for p. When p does not

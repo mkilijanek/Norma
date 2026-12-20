@@ -70,6 +70,17 @@ type CacheOptions struct {
 	// its first request. Off by default: then branches share nothing except
 	// through Fork.
 	ShareStatic bool
+	// TailEvery spaces out the checkpoints of a session's full request
+	// prefix (through its last segment), which a backend may make expensive:
+	// llama-server prefills and writes a slot file for each one. With N > 1,
+	// Commit creates one only on a session's 1st, (N+1)th, (2N+1)th, ...
+	// commit; between those the session keeps restoring the longest older
+	// prefix it holds, and the backend prefills only the rest. A negative
+	// value never creates them, so only the ShareStatic static prefix (if
+	// set) is checkpointed. 0 and 1 create one on every commit. A prefix
+	// that is already cached is reused on any commit; a fork counts its own
+	// commits from zero.
+	TailEvery int
 	// Now is the clock used for TTL; nil means time.Now.
 	Now func() time.Time
 	// OnEvent, when non-nil, receives every release of a cached handle (with
@@ -539,11 +550,27 @@ func (c *Checkpoints) commitCached(ctx context.Context, req llm.CompletionReques
 		return
 	}
 	last := len(seg.Segments) - 1
-	c.commitAt(ctx, req, seg, last, c.session, true, id)
+	c.commits++
+	if tailDue(k.opts.TailEvery, c.commits) {
+		c.commitAt(ctx, req, seg, last, c.session, true, id)
+	}
 	if k.opts.ShareStatic {
 		if s := staticCut(seg); s >= 0 && s != last {
 			c.commitAt(ctx, req, seg, s, "", false, id)
 		}
+	}
+}
+
+// tailDue reports whether commit number n (1-based) of a session creates
+// the full-prefix checkpoint under CacheOptions.TailEvery = every.
+func tailDue(every, n int) bool {
+	switch {
+	case every < 0:
+		return false
+	case every <= 1:
+		return true
+	default:
+		return (n-1)%every == 0
 	}
 }
 

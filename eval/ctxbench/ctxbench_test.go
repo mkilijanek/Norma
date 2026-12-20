@@ -91,6 +91,8 @@ func TestScriptedGatesPass(t *testing.T) {
 		{Name: "segmenter", Features: Features{Segmenter: true}},
 		{Name: "checkpoints", Features: Features{Checkpoints: true}},
 		{Name: "off", Features: Features{}},
+		{Name: "tail-every-4", Features: Features{Segmenter: true, Cache: true, CacheMaxBytes: 256 << 20, CacheTailEvery: 4}},
+		{Name: "static-only", Features: Features{Segmenter: true, Cache: true, CacheMaxBytes: 256 << 20, CacheTailEvery: -1, CacheShareStatic: true}},
 	} {
 		t.Run(cand.Name, func(t *testing.T) {
 			base, c := runPair(t, ws, 2, cand, nil)
@@ -141,5 +143,34 @@ func TestScriptedMetricsProvenance(t *testing.T) {
 	}
 	if m := metric(t, cand, "r10-c4k-warm", MetricCacheBytes); m.Kind != KindEstimated || *m.Value <= 0 {
 		t.Errorf("cache bytes = %+v", m)
+	}
+}
+
+// Sparser checkpoints hold less, but every call after the first of a cold
+// session still restores one (a static-only cache restores the shared
+// system/tools prefix), and the requests stay byte-identical (gates above).
+func TestScriptedCheckpointFrequency(t *testing.T) {
+	ws := Matrix([]int{10}, []int{4096}, []Case{CaseCold})
+	hits := map[string]int64{}
+	cached := map[string]int64{}
+	for _, cand := range []Config{
+		Candidate(),
+		{Name: "tail-every-4", Features: Features{Segmenter: true, Cache: true, CacheMaxBytes: 256 << 20, CacheTailEvery: 4}},
+		{Name: "static-only", Features: Features{Segmenter: true, Cache: true, CacheMaxBytes: 256 << 20, CacheTailEvery: -1, CacheShareStatic: true}},
+	} {
+		_, c := runPair(t, ws, 1, cand, nil)
+		hits[cand.Name] = *metric(t, c, "r10-c4k-cold", MetricCheckpointHits).Value
+		cached[cand.Name] = *metric(t, c, "r10-c4k-cold", MetricCacheBytes).Value
+		if c.Config.Features != cand.Features {
+			t.Errorf("%s: report features %+v", cand.Name, c.Config.Features)
+		}
+	}
+	for name, h := range hits {
+		if h != 10 {
+			t.Errorf("%s: cold checkpoint hits = %d, want 10", name, h)
+		}
+	}
+	if !(cached["candidate"] > cached["tail-every-4"] && cached["tail-every-4"] > cached["static-only"] && cached["static-only"] > 0) {
+		t.Errorf("cache bytes not ordered every > every-4 > static-only > 0: %v", cached)
 	}
 }
