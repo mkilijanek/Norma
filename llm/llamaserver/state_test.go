@@ -45,14 +45,14 @@ func TestSlotStateCounts(t *testing.T) {
 	if _, ok := f.lastChat()["id_slot"]; !ok {
 		t.Fatal("matching restore not pinned")
 	}
-	// A different count: the restored state is not trusted and the complete
-	// request goes out unpinned.
+	// A different count: the complete request still goes to the slot it
+	// holds; the server reuses only cached tokens that match.
 	f.setSlot("restore", 0, `{"id_slot":1,"n_restored":11,"n_read":4000}`)
 	if got := text(t, p, llm.WithCheckpoint(ctx, cp), req2); got != "hi" {
 		t.Fatalf("text=%q", got)
 	}
-	if m := f.lastChat(); m["id_slot"] != nil || len(m["messages"].([]any)) != 3 {
-		t.Fatalf("mismatched restore pinned or incomplete: %v", m)
+	if m := f.lastChat(); m["id_slot"] == nil || len(m["messages"].([]any)) != 3 {
+		t.Fatalf("mismatched restore unpinned or incomplete: %v", m)
 	}
 	// Restore responses without counts are accepted (lenient parsing).
 	f.setSlot("restore", 0, `{"id_slot":1}`)
@@ -133,11 +133,13 @@ func TestColdWarmEquivalence(t *testing.T) {
 	if warm != cold {
 		t.Fatalf("warm %q != cold %q", warm, cold)
 	}
-	if warmBody["id_slot"] == nil || warmBody["cache_prompt"] != true {
-		t.Fatalf("warm request not pinned: %v", warmBody)
+	for name, b := range map[string]map[string]any{"cold": coldBody, "warm": warmBody} {
+		if b["id_slot"] == nil || b["cache_prompt"] != true {
+			t.Fatalf("%s request not pinned: %v", name, b)
+		}
+		delete(b, "id_slot")
+		delete(b, "cache_prompt")
 	}
-	delete(warmBody, "id_slot")
-	delete(warmBody, "cache_prompt")
 	if !reflect.DeepEqual(coldBody, warmBody) {
 		t.Fatalf("warm body differs beyond the pin:\ncold %v\nwarm %v", coldBody, warmBody)
 	}
@@ -221,8 +223,8 @@ func TestContextEditInvalidates(t *testing.T) {
 	if n := len(f.calls("restore")); n != 0 {
 		t.Fatalf("restored a stale prefix (%d restores)", n)
 	}
-	if _, ok := f.lastChat()["id_slot"]; ok {
-		t.Fatal("edited request pinned")
+	if m := f.lastChat(); m["id_slot"] == nil || len(m["messages"].([]any)) != 3 {
+		t.Fatalf("edited request unpinned or incomplete: %v", m)
 	}
 	if err := p.RestoreCheckpoint(ctx, old); !errors.Is(err, llm.ErrCheckpointStale) {
 		t.Fatalf("old handle still live: %v", err)

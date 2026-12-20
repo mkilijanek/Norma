@@ -518,10 +518,15 @@ func TestCheckpointLifecycle(t *testing.T) {
 	if err := p.RestoreCheckpoint(ctx, fk); err != nil {
 		t.Fatalf("fork restore: %v", err)
 	}
-	// A released handle in ctx is ignored: the request is sent unpinned.
+	// A released handle in ctx is ignored: nothing is restored, and the
+	// complete request is still pinned to a pool slot.
+	restores := len(f.calls("restore"))
 	text(t, p, llm.WithCheckpoint(ctx, cp), req2)
-	if _, ok := f.lastChat()["id_slot"]; ok {
-		t.Fatal("released checkpoint pinned a request")
+	if n := len(f.calls("restore")); n != restores {
+		t.Fatalf("released checkpoint restored (%d restores, want %d)", n, restores)
+	}
+	if m := f.lastChat(); m["id_slot"] == nil || len(m["messages"].([]any)) != 3 {
+		t.Fatalf("request not pinned or incomplete: %v", m)
 	}
 	if err := p.ReleaseCheckpoint(ctx, fk); err != nil {
 		t.Fatal(err)
@@ -639,8 +644,9 @@ func TestPrefillError(t *testing.T) {
 	}
 }
 
-// A failed slot restore never fails the request: it is sent complete and
-// unpinned.
+// A failed slot restore never fails the request: it is sent complete, still
+// pinned to the slot taken for it (the server only reuses cached tokens that
+// match), and the slot goes back to the pool.
 func TestSlotRestoreFallback(t *testing.T) {
 	for _, status := range []int{400, 404, 500, 501} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
@@ -658,8 +664,11 @@ func TestSlotRestoreFallback(t *testing.T) {
 				t.Fatalf("text=%q", got)
 			}
 			m := f.lastChat()
-			if _, ok := m["id_slot"]; ok {
-				t.Fatalf("pinned after failed restore: %v", m)
+			if _, ok := m["id_slot"]; !ok {
+				t.Fatalf("not pinned after failed restore: %v", m)
+			}
+			if len(p.slots) != cap(p.slots) {
+				t.Fatalf("slot leaked: %d of %d free", len(p.slots), cap(p.slots))
 			}
 			if len(m["messages"].([]any)) != 3 {
 				t.Fatalf("request not complete: %v", m)

@@ -194,9 +194,14 @@ A Go package that links llama.cpp with cgo and calls `llama_model_load`,
     not reported.
   - **Restore** only validates the handle (identity, prefix, liveness) and
     changes no server state.
-  - **Stream / Complete** with a checkpoint in the context restore the file
-    into a free slot and pin the request to it. Any slot failure falls back
-    to the full request without the pin.
+  - **Stream / Complete**: with checkpoints on, every request takes a free
+    slot from the provider's slot pool, waiting if none is free, and is
+    pinned to it. With a checkpoint in the context the file is first
+    restored into that slot. A failed restore still sends the full request
+    to the same slot. Providers that use one server concurrently share one
+    pool (`Config.SlotPool`). With a pool each, they restored into each
+    other's busy slots, and a 4-session live run on llama.cpp `15586e2` got
+    stuck on such a slot.
   - **Fork** returns a second handle to the same immutable file
     (reference-counted).
   - **Release** drops the handle. The file name is reused by a later create

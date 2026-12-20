@@ -5,7 +5,7 @@
 // or names a model file: the host starts a pinned llama-server with the GGUF
 // file it chose and passes the server's base URL. Generation goes through the
 // built-in OpenAI-compatible adapter (same SSE parser and size limits), with
-// llama.cpp's slot extensions added only when a checkpoint is in use.
+// llama.cpp's slot extensions added only when slot checkpoints are on.
 //
 // The endpoint shapes used here (GET /props, GET /v1/models,
 // POST /slots/{id}?action=save|restore, the id_slot and cache_prompt request
@@ -82,7 +82,21 @@ type Config struct {
 	// save/restore. The server must run with --slot-save-path; otherwise the
 	// first create fails with llm.ErrCheckpointUnsupported and the capability
 	// turns to "no". Off by default.
+	//
+	// With it on, the provider owns the server's slots: every Stream and
+	// Complete call, and every checkpoint prefill, first takes a free slot
+	// from the provider's slot pool (waiting until one is free or ctx ends)
+	// and is pinned to it, so a slot restore or save never targets a slot
+	// that one of the pool's own requests is using. Nothing else may send
+	// requests to that server while checkpoints are on; providers that share
+	// one server must share one SlotPool.
 	SlotCheckpoints bool
+	// SlotPool, when non-nil, is the pool of slot ids this provider shares
+	// with every other provider built with the same pool. It must be used
+	// for one server only. Nil gives the provider a pool of its own, which
+	// is only safe when it is the server's only client. Ignored unless
+	// SlotCheckpoints is on.
+	SlotPool *SlotPool
 	// MaxCheckpoints bounds the slot files this provider writes (and so the
 	// live checkpoints). File names are reused once no handle refers to them.
 	// 0 selects DefaultMaxCheckpoints.
@@ -191,9 +205,12 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 		if n < 1 {
 			n = 1 // every server has slot 0
 		}
-		p.slots = make(chan int, n)
-		for i := 0; i < n; i++ {
-			p.slots <- i
+		pool := cfg.SlotPool
+		if pool == nil {
+			pool = NewSlotPool()
+		}
+		if p.slots, err = pool.attach(base, n); err != nil {
+			return nil, err
 		}
 		maxCk := cfg.MaxCheckpoints
 		if maxCk <= 0 {
@@ -210,6 +227,42 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 		}
 	}
 	return p, nil
+}
+
+// SlotPool is a set of free llama-server slot ids shared by the providers
+// built with it (Config.SlotPool), so that concurrent clients of one server
+// never pin two requests, or a request and a slot restore, to the same slot.
+// The zero value is not usable; call NewSlotPool.
+type SlotPool struct {
+	mu   sync.Mutex
+	base string
+	ch   chan int
+}
+
+// NewSlotPool returns an empty pool. The first provider built with it sizes
+// it from the server's total_slots (GET /props, 1 when not reported); every
+// later provider must talk to the same server URL and see the same slot count.
+func NewSlotPool() *SlotPool { return &SlotPool{} }
+
+// attach sizes the pool on first use and returns its channel of free slots.
+func (sp *SlotPool) attach(base string, n int) (chan int, error) {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.ch == nil {
+		sp.base = base
+		sp.ch = make(chan int, n)
+		for i := 0; i < n; i++ {
+			sp.ch <- i
+		}
+		return sp.ch, nil
+	}
+	if sp.base != base {
+		return nil, fmt.Errorf("llamaserver: slot pool belongs to %s, not %s", sp.base, base)
+	}
+	if cap(sp.ch) != n {
+		return nil, fmt.Errorf("llamaserver: slot pool has %d slots, server reports %d", cap(sp.ch), n)
+	}
+	return sp.ch, nil
 }
 
 func parseBase(raw string) (string, error) {
@@ -245,10 +298,14 @@ func (p *Provider) Capabilities() llm.Capabilities {
 	}
 }
 
-// Stream implements llm.Provider. When ctx carries a live checkpoint of this
-// provider (llm.WithCheckpoint), its slot file is restored into a free slot
-// and the request is pinned to that slot; on any slot failure the request is
-// sent unpinned. The request itself is always complete.
+// Stream implements llm.Provider. With checkpoints off the request is sent
+// unpinned. With them on it waits for a free slot of the pool and is pinned
+// to it; when ctx carries a live checkpoint of this provider
+// (llm.WithCheckpoint), its slot file is first restored into that slot. A
+// failed restore only costs a full prefill: the request itself is always
+// complete, and the server compares tokens before reusing any cached state.
+// If ctx ends while waiting for a slot, the request is sent with that ctx and
+// fails with its error.
 //
 // A stream that ends without a finish reason fails with ErrIncompleteStream
 // instead of completing: llama-server ends every finished generation with
@@ -283,43 +340,44 @@ func (p *Provider) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 	return p.gen.Complete(ctx, req)
 }
 
-// pin restores the checkpoint carried by ctx into a free slot and returns a
-// context that pins the generation request to it. It never fails: without a
-// usable checkpoint or slot it returns ctx unchanged.
+// pin takes a free slot of the pool (when checkpoints are on), restores the
+// checkpoint carried by ctx into it if there is a usable one, and returns a
+// context that pins the generation request to that slot plus the function
+// that gives the slot back. It never fails: with checkpoints off, or when ctx
+// ends before a slot is free, it returns ctx unchanged.
 func (p *Provider) pin(ctx context.Context) (context.Context, func()) {
 	nop := func() {}
-	cp, ok := llm.CheckpointFromContext(ctx)
-	if !ok || !p.enabled {
+	if !p.enabled {
 		return ctx, nop
+	}
+	var slot int
+	select {
+	case slot = <-p.slots:
+	case <-ctx.Done():
+		return ctx, nop
+	}
+	pinned, release := context.WithValue(ctx, slotKey{}, slot), func() { p.slots <- slot }
+	cp, ok := llm.CheckpointFromContext(ctx)
+	if !ok {
+		return pinned, release
 	}
 	p.mu.Lock()
 	h, err := p.lookup(cp)
 	if err != nil {
 		p.mu.Unlock()
-		return ctx, nop
+		return pinned, release
 	}
 	p.files[h.file].refs++ // keep the file from being reused during restore
 	name, saved := p.files[h.file].name, p.files[h.file].saved
 	p.mu.Unlock()
-	unref := func() { p.mu.Lock(); p.files[h.file].refs--; p.mu.Unlock() }
-
-	var slot int
-	select {
-	case slot = <-p.slots:
-	default: // all slots busy: do not wait, prefill in full instead
-		unref()
-		return ctx, nop
-	}
 	ack, err := p.slotAction(ctx, slot, "restore", name)
 	if err == nil {
-		err = checkRestored(saved, ack)
+		_ = checkRestored(saved, ack) // a mismatch only costs a full prefill
 	}
-	unref()
-	if err != nil {
-		p.slots <- slot
-		return ctx, nop
-	}
-	return context.WithValue(ctx, slotKey{}, slot), func() { p.slots <- slot }
+	p.mu.Lock()
+	p.files[h.file].refs--
+	p.mu.Unlock()
+	return pinned, release
 }
 
 // lookup returns the live handle for cp, checking that cp is exactly what this
