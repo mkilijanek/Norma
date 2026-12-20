@@ -131,6 +131,17 @@ func TestLiveFromEnv(t *testing.T) {
 			t.Errorf("%s=%s: %v", EnvSessions, v, err)
 		}
 	}
+	if s.SampleTimeout != DefaultSampleTimeout {
+		t.Fatalf("sample timeout default = %s", s.SampleTimeout)
+	}
+	if s, err := LiveFromEnv(env(map[string]string{EnvTimeout: " 90s "})); err != nil || s.SampleTimeout != 90*time.Second {
+		t.Fatalf("sample timeout = %s, %v", s.SampleTimeout, err)
+	}
+	for _, v := range []string{"0", "-1s", "x", "25h", "10"} {
+		if _, err := LiveFromEnv(env(map[string]string{EnvTimeout: v})); err == nil || !strings.Contains(err.Error(), EnvTimeout) {
+			t.Errorf("%s=%s: %v", EnvTimeout, v, err)
+		}
+	}
 	for k, v := range map[string]string{EnvFormat: "gemini", EnvSamples: "0", EnvWorkloads: "r10-c4k-hot"} {
 		_, err := LiveFromEnv(env(map[string]string{k: v}))
 		if err == nil {
@@ -375,12 +386,7 @@ func TestLiveModeServerTimings(t *testing.T) {
 
 // TestLive runs the benchmark against a real provider. It is skipped unless
 // NORMA_CTXBENCH_LIVE=1 and every required variable is set (see
-// LiveFromEnv); it never runs in CI. Each configuration runs as
-// NORMA_CTXBENCH_SESSIONS concurrent sessions (default 1), each a Runner with
-// its own SessionTag; the baseline sessions all finish before the candidate
-// sessions start. With one session it writes baseline.json, candidate.json
-// and comparison.json to NORMA_CTXBENCH_OUT; with more, one set per session
-// with a -s<i> suffix.
+// LiveFromEnv); it never runs in CI. See runLive for what it runs and writes.
 func TestLive(t *testing.T) {
 	s, err := LiveFromEnv(os.Getenv)
 	if errors.Is(err, ErrLiveDisabled) {
@@ -388,6 +394,43 @@ func TestLive(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	cmps, err := runLive(s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cmps {
+		for _, g := range c.Gates {
+			t.Logf("session %d gate %s: %s %s", i+1, g.Name, g.Status, g.Detail)
+		}
+		if !c.Passed {
+			t.Errorf("session %d: release gates failed", i+1)
+		}
+	}
+}
+
+// runLive runs each configuration (baseline, then candidate) as s.Sessions
+// concurrent sessions, each a Runner with its own SessionTag and
+// s.SampleTimeout, all sharing one Live (and so one llama-server slot pool).
+// Each configuration's reports are written to s.OutDir as soon as its
+// sessions finish, so a failed later configuration keeps the earlier ones:
+// <name>.json with one session, <name>-s<i>.json with more. Then it writes
+// comparison[-s<i>].json and returns the comparisons. afterPhase, when set,
+// runs after each configuration's reports are written.
+func runLive(s LiveSettings, afterPhase func(config string)) ([]Comparison, error) {
+	live := s.Live()
+	suffix := func(i int) string {
+		if s.Sessions > 1 {
+			return "-" + SessionTag(i+1)
+		}
+		return ""
+	}
+	write := func(name string, v any) error {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(s.OutDir, name+".json"), append(b, '\n'), 0o644)
 	}
 	reports := map[string][]*Report{}
 	for _, cfg := range []Config{Baseline(), Candidate()} {
@@ -398,42 +441,87 @@ func TestLive(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: s.Live(), SessionTag: SessionTag(i + 1)}
+				r := &Runner{Samples: s.Samples, Manifest: s.Manifest(), Live: live,
+					SampleTimeout: s.SampleTimeout, SessionTag: SessionTag(i + 1)}
 				reps[i], errs[i] = r.Run(context.Background(), cfg, s.Workloads)
 			}()
 		}
 		wg.Wait()
+		for i, rep := range reps {
+			if rep == nil {
+				continue
+			}
+			if err := write(cfg.Name+suffix(i), rep); err != nil {
+				return nil, err
+			}
+		}
 		for i, err := range errs {
 			if err != nil {
-				t.Fatalf("%s session %d: %v", cfg.Name, i+1, err)
+				return nil, fmt.Errorf("%s session %d: %w", cfg.Name, i+1, err)
 			}
 		}
 		reports[cfg.Name] = reps
-	}
-	write := func(name string, v any) {
-		b, err := json.MarshalIndent(v, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(s.OutDir, name+".json"), append(b, '\n'), 0o644); err != nil {
-			t.Fatal(err)
+		if afterPhase != nil {
+			afterPhase(cfg.Name)
 		}
 	}
+	cmps := make([]Comparison, s.Sessions)
 	for i := range s.Sessions {
-		suffix := ""
-		if s.Sessions > 1 {
-			suffix = "-" + SessionTag(i+1)
+		cmps[i] = Compare(reports["baseline"][i], reports["candidate"][i])
+		if err := write("comparison"+suffix(i), cmps[i]); err != nil {
+			return nil, err
 		}
-		base, cand := reports["baseline"][i], reports["candidate"][i]
-		c := Compare(base, cand)
-		write("baseline"+suffix, base)
-		write("candidate"+suffix, cand)
-		write("comparison"+suffix, c)
-		for _, g := range c.Gates {
-			t.Logf("session %d gate %s: %s %s", i+1, g.Name, g.Status, g.Detail)
+	}
+	return cmps, nil
+}
+
+// A server that stops answering after the baseline phase: every candidate
+// sample ends at the sample timeout instead of hanging the run, and the
+// baseline reports were written before the candidate phase started.
+func TestRunLiveTimeoutKeepsEarlierPhase(t *testing.T) {
+	srv := fakeOpenAI(t, false)
+	defer srv.Close()
+	var hang sync.Map
+	stuck := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body) // the server sees a client hang-up only once the body is read
+		if _, ok := hang.Load("on"); ok {
+			<-r.Context().Done()
+			return
 		}
-		if !c.Passed {
-			t.Errorf("session %d: release gates failed", i+1)
+		pr, _ := http.NewRequestWithContext(r.Context(), r.Method, srv.URL+r.URL.Path, strings.NewReader(string(raw)))
+		pr.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(pr)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("content-type", resp.Header.Get("content-type"))
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer stuck.Close()
+	dir := t.TempDir()
+	s := LiveSettings{Format: llm.FormatOpenAI, BaseURL: stuck.URL, Model: "fake", Samples: 1, Sessions: 2,
+		SampleTimeout: 300 * time.Millisecond, OutDir: dir, Workloads: Matrix([]int{2}, []int{256}, []Case{CaseCold})}
+	start := time.Now()
+	cmps, err := runLive(s, func(cfg string) {
+		if cfg == "baseline" {
+			hang.Store("on", true)
+		}
+	})
+	if d := time.Since(start); d > 30*time.Second {
+		t.Fatalf("run took %s with a stuck server", d)
+	}
+	for _, name := range []string{"baseline-s1.json", "baseline-s2.json"} {
+		if _, serr := os.Stat(filepath.Join(dir, name)); serr != nil {
+			t.Errorf("%s not written: %v", name, serr)
+		}
+	}
+	if err == nil {
+		for i, c := range cmps {
+			if c.Passed {
+				t.Errorf("session %d passed against a stuck server", i+1)
+			}
 		}
 	}
 }

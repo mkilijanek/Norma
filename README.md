@@ -399,12 +399,13 @@ concurrent use.
 - **Checkpoints** (`llm.Checkpointer`) use llama-server slot save/restore:
   - Create prefills the covered prefix into a slot and saves it to a file named `norma-<random>-<n>.bin`. The prefill is an extra request (`max_tokens: 1`) whose usage is not reported; with `segment.Checkpoints` that is one per turn.
   - Restore only validates the handle.
-  - A `Stream`/`Complete` whose context carries the handle (`llm.WithCheckpoint`) restores the file into a free slot and pins the request to it (`id_slot`, `cache_prompt`). Any slot failure sends the same complete request unpinned.
+  - With `SlotCheckpoints` on, the provider owns the server's slots. Every `Stream`/`Complete` and every checkpoint prefill first takes a free slot from the provider's slot pool (it waits until one is free or its context ends) and is pinned to it (`id_slot`, `cache_prompt`). If the context carries a handle (`llm.WithCheckpoint`), the file is first restored into that slot. A failed restore still sends the same complete request to that slot. So a slot restore or save never lands on a slot that one of the pool's own requests is using.
+  - Providers that talk to one server at the same time must share one pool: `Config.SlotPool = llamaserver.NewSlotPool()`, the same value for each. The pool is sized from the server's `total_slots` and rejects a provider for another server or slot count. Without it each provider has its own pool and assumes it owns every slot. Concurrent providers then restore into slots the others are using, and llama.cpp `15586e2` was seen to get stuck on such a slot. Nothing else may send requests to the server while checkpoints are on.
   - Fork is a second handle to the same file.
   - At most `Config.MaxCheckpoints` files (default 8) exist per provider. A file name is reused once no handle refers to it.
   - Release cannot delete files: they stay in the server's `--slot-save-path`, which the host cleans up.
   - Correctness never depends on a slot: llama-server reuses only the token prefix it can match, so a slot another request overwrote costs a full prefill.
-  - State size (NCE-007): when a save response reports `n_saved` (tokens) and `n_written` (bytes), the adapter keeps them per file. A save of 0 tokens issues no handle. A restore whose reported `n_restored` differs from the saved count is treated as a failed restore, so the complete request goes out unpinned. Counts the server omits are accepted as unknown. `Provider.CheckpointUsage()` returns the live handles, the files in use and the sum of the server-reported tokens and bytes. These are the server's numbers, not a measurement by Norma.
+  - State size (NCE-007): when a save response reports `n_saved` (tokens) and `n_written` (bytes), the adapter keeps them per file. A save of 0 tokens issues no handle. A restore whose reported `n_restored` differs from the saved count is treated as a failed restore: the complete request is still pinned to its slot, and the server reuses only the cached tokens that match. Counts the server omits are accepted as unknown. `Provider.CheckpointUsage()` returns the live handles, the files in use and the sum of the server-reported tokens and bytes. These are the server's numbers, not a measurement by Norma.
   - Identity is read once, in `New`. Create a new `Provider` after restarting the server or changing its model; a slot file saved under other weights of the same shape would otherwise be restorable.
 - **Not verified yet:** the endpoint shapes follow the llama.cpp server documentation but have not been checked against a pinned build. No real model has been run, there is no token/logit comparison, and there are no GPU runs. The adapter stays experimental until NCE-011 measures it.
 
@@ -527,7 +528,10 @@ off by default until the owner accepts those measurements.
   (GGUF digest) and `_SLOT_CHECKPOINTS=1` are also optional. `_SESSIONS=N`
   (default 1, at most 64) runs each configuration as N concurrent sessions
   against the same server, to measure slot and prompt-cache contention. All
-  baseline sessions finish before the candidate sessions start. In live mode
+  baseline sessions finish before the candidate sessions start, and all
+  providers of a run share one `llamaserver.SlotPool` (`LiveSettings.Live`).
+  `_SAMPLE_TIMEOUT` (a Go duration, default 15m) bounds each sample, so a
+  stuck server call fails that sample instead of hanging the run. In live mode
   every sample's system prompt starts with a line naming its session and
   sample (`Runner.SessionTag`), so no two samples share a prompt prefix, and
   a server prompt cache cannot make a later `cold` sample warm. The manifest
@@ -536,8 +540,10 @@ off by default until the owner accepts those measurements.
   are `skip` (not pass) in live mode, and the pairing and authorization gates
   check per-run invariants. `go test ./eval/ctxbench -run TestLive` writes
   `baseline.json`, `candidate.json` and `comparison.json` to `_OUT` (with
-  `_SESSIONS` > 1, one set per session, suffixed `-s1`, `-s2`, ...); it is
-  skipped without the variables. Slot files that `llama-server` checkpoints
+  `_SESSIONS` > 1, one set per session, suffixed `-s1`, `-s2`, ...). Each
+  configuration's reports are written as soon as its sessions finish, so a
+  failed candidate phase keeps the baseline reports. It is skipped without
+  the variables. Slot files that `llama-server` checkpoints
   leave in `--slot-save-path` are for the host to clean up.
 
 ## Streaming size limits
