@@ -131,6 +131,21 @@ func TestLiveFromEnv(t *testing.T) {
 			t.Errorf("%s=%s: %v", EnvSessions, v, err)
 		}
 	}
+	if s.TailEvery != 0 || s.ShareStatic {
+		t.Fatalf("checkpoint frequency defaults = %d, %v", s.TailEvery, s.ShareStatic)
+	}
+	if s, err := LiveFromEnv(env(map[string]string{EnvTailEvery: " 4 ", EnvShareStatic: "1"})); err != nil || s.TailEvery != 4 || !s.ShareStatic ||
+		s.Candidate().Features.CacheTailEvery != 4 || !s.Candidate().Features.CacheShareStatic {
+		t.Fatalf("checkpoint frequency = %+v, %v", s, err)
+	}
+	for k, v := range map[string]string{EnvTailEvery: "-2", EnvShareStatic: "yes"} {
+		if _, err := LiveFromEnv(env(map[string]string{k: v})); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s=%s: %v", k, v, err)
+		}
+	}
+	if _, err := LiveFromEnv(env(map[string]string{EnvTailEvery: "x"})); err == nil {
+		t.Error("tail every x accepted")
+	}
 	if s.SampleTimeout != DefaultSampleTimeout {
 		t.Fatalf("sample timeout default = %s", s.SampleTimeout)
 	}
@@ -433,7 +448,7 @@ func runLive(s LiveSettings, afterPhase func(config string)) ([]Comparison, erro
 		return os.WriteFile(filepath.Join(s.OutDir, name+".json"), append(b, '\n'), 0o644)
 	}
 	reports := map[string][]*Report{}
-	for _, cfg := range []Config{Baseline(), Candidate()} {
+	for _, cfg := range []Config{Baseline(), s.Candidate()} {
 		reps := make([]*Report, s.Sessions)
 		errs := make([]error, s.Sessions)
 		var wg sync.WaitGroup

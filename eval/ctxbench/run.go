@@ -47,6 +47,10 @@ type Features struct {
 	// Checkpoints.
 	Cache         bool  `json:"cache"`
 	CacheMaxBytes int64 `json:"cache_max_bytes,omitempty"`
+	// CacheTailEvery and CacheShareStatic set segment.CacheOptions.TailEvery
+	// and ShareStatic for the Cache feature (checkpoint frequency).
+	CacheTailEvery   int  `json:"cache_tail_every,omitempty"`
+	CacheShareStatic bool `json:"cache_share_static,omitempty"`
 }
 
 // Off reports whether every feature is off.
@@ -515,7 +519,8 @@ func (r *Runner) sample(ctx context.Context, f Features, w Workload, fx *eval.Fi
 	seg = newSegmenter()
 	switch {
 	case f.Cache:
-		cache, err = segment.NewCache(raw, segment.CacheOptions{Scope: segment.CacheScope{Tenant: "ctxbench", Task: w.Name()}, MaxBytes: f.CacheMaxBytes})
+		cache, err = segment.NewCache(raw, segment.CacheOptions{Scope: segment.CacheScope{Tenant: "ctxbench", Task: w.Name()}, MaxBytes: f.CacheMaxBytes,
+			TailEvery: f.CacheTailEvery, ShareStatic: f.CacheShareStatic})
 		if err != nil {
 			return s, nil, err
 		}

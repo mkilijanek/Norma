@@ -304,6 +304,12 @@ driver:
   session), so sibling sub-agents with an identical prompt and tool set reuse
   it. Without it a sub-agent reuses nothing, because its fresh request never
   extends the parent's prefix.
+- Frequency: by default every `Commit` checkpoints the session's full prefix.
+  On llama-server that is a full extra prefill plus a slot-file write per
+  turn. `TailEvery: N` creates it only on a session's 1st, (N+1)th, ...
+  commit; in between, the session restores the longest older prefix it holds
+  and the backend prefills only the rest. `TailEvery: -1` never creates it,
+  so with `ShareStatic` only the static prefix is checkpointed, once.
 - `Session.Close` (or `Checkpoints.Close`) releases the session's entries.
   `Cache.Close` revokes the cache: it releases every entry, held or not, and
   makes its drivers inert. `Cache.Stats` reports entries, bytes, hits, misses
@@ -531,7 +537,10 @@ off by default until the owner accepts those measurements.
   baseline sessions finish before the candidate sessions start, and all
   providers of a run share one `llamaserver.SlotPool` (`LiveSettings.Live`).
   `_SAMPLE_TIMEOUT` (a Go duration, default 15m) bounds each sample, so a
-  stuck server call fails that sample instead of hanging the run. In live mode
+  stuck server call fails that sample instead of hanging the run.
+  `_TAIL_EVERY=N` and `_SHARE_STATIC=1` set the candidate's checkpoint
+  frequency (`segment.CacheOptions.TailEvery` and `ShareStatic`, recorded in
+  the report as `cache_tail_every` and `cache_share_static`). In live mode
   every sample's system prompt starts with a line naming its session and
   sample (`Runner.SessionTag`), so no two samples share a prompt prefix, and
   a server prompt cache cannot make a later `cold` sample warm. The manifest

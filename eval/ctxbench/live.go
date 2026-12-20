@@ -30,6 +30,11 @@ const (
 	// llama-server only (llm/llamaserver), both optional.
 	EnvRevision        = "NORMA_CTXBENCH_REVISION"         // GGUF file digest (llamaserver.Config.Revision)
 	EnvSlotCheckpoints = "NORMA_CTXBENCH_SLOT_CHECKPOINTS" // "1" enables llamaserver.Config.SlotCheckpoints
+
+	// Candidate checkpoint frequency, both optional (Features.CacheTailEvery
+	// and CacheShareStatic of the candidate configuration).
+	EnvTailEvery   = "NORMA_CTXBENCH_TAIL_EVERY"   // integer: segment.CacheOptions.TailEvery (default 0 = every turn)
+	EnvShareStatic = "NORMA_CTXBENCH_SHARE_STATIC" // "1" sets segment.CacheOptions.ShareStatic
 )
 
 // FormatLlamaServer selects the llm/llamaserver adapter in live mode. Its
@@ -71,6 +76,10 @@ type LiveSettings struct {
 	// DefaultSampleTimeout), so a stuck server call fails that sample
 	// instead of hanging the run (Runner.SampleTimeout).
 	SampleTimeout time.Duration
+	// TailEvery and ShareStatic configure the candidate's checkpoint cache
+	// (EnvTailEvery, EnvShareStatic); see Candidate.
+	TailEvery   int
+	ShareStatic bool
 	// Revision and SlotCheckpoints configure FormatLlamaServer only.
 	Revision        string
 	SlotCheckpoints bool
@@ -119,6 +128,20 @@ func LiveFromEnv(getenv func(string) string) (LiveSettings, error) {
 		}
 		s.Sessions = k
 	}
+	if v := strings.TrimSpace(getenv(EnvTailEvery)); v != "" {
+		k, err := strconv.Atoi(v)
+		if err != nil || k < -1 || k > 1000 {
+			return LiveSettings{}, fmt.Errorf("ctxbench: %s must be an integer from -1 to 1000", EnvTailEvery)
+		}
+		s.TailEvery = k
+	}
+	switch getenv(EnvShareStatic) {
+	case "", "0":
+	case "1":
+		s.ShareStatic = true
+	default:
+		return LiveSettings{}, fmt.Errorf("ctxbench: %s must be 0 or 1", EnvShareStatic)
+	}
 	s.SampleTimeout = DefaultSampleTimeout
 	if v := strings.TrimSpace(getenv(EnvTimeout)); v != "" {
 		d, err := time.ParseDuration(v)
@@ -158,6 +181,15 @@ func (s LiveSettings) Live() *Live {
 		}
 		return llm.NewProvider(llm.Config{Format: s.Format, BaseURL: s.BaseURL, APIKey: s.APIKey, Model: s.Model, Telemetry: sink})
 	}}
+}
+
+// Candidate returns the candidate configuration with this run's checkpoint
+// frequency (TailEvery, ShareStatic) applied.
+func (s LiveSettings) Candidate() Config {
+	c := Candidate()
+	c.Features.CacheTailEvery = s.TailEvery
+	c.Features.CacheShareStatic = s.ShareStatic
+	return c
 }
 
 // Manifest returns the environment manifest for a live run: the process

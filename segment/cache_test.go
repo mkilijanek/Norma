@@ -580,3 +580,68 @@ func TestCacheConcurrent(t *testing.T) {
 		t.Fatalf("leaked: live %d stats %+v", b.Live(), st)
 	}
 }
+
+// TailEvery spaces out full-prefix checkpoints: between them a growing
+// session restores the longest older prefix it holds, and every request goes
+// out unchanged.
+func TestCacheTailEvery(t *testing.T) {
+	ctx := context.Background()
+	ids := []string{"a", "b", "c", "d", "e", "f"}
+	for _, tc := range []struct {
+		every   int
+		share   bool
+		creates int
+		reused  []int // Reused per turn from the 2nd (-1 = nothing restored)
+	}{
+		{every: 0, creates: 7, reused: []int{1, 3, 5, 7, 9, 11}},
+		{every: 1, creates: 7, reused: []int{1, 3, 5, 7, 9, 11}},
+		{every: 3, creates: 3, reused: []int{1, 1, 1, 7, 7, 7}},
+		{every: -1, creates: 0, reused: []int{-1, -1, -1, -1, -1, -1}},
+		{every: -1, share: true, creates: 1, reused: []int{0, 0, 0, 0, 0, 0}},
+	} {
+		t.Run(fmt.Sprintf("every=%d,share=%v", tc.every, tc.share), func(t *testing.T) {
+			b := fakeckpt.New(noEvents)
+			k := newTestCache(t, b, CacheOptions{TailEvery: tc.every, ShareStatic: tc.share})
+			s := k.Session("s")
+			for turn := 0; turn <= len(ids); turn++ {
+				r := ckReq(ids[:turn]...)
+				seg := Split(r, Options{})
+				pctx := s.Prepare(ctx, seg)
+				c := send(b, pctx, r)
+				if turn > 0 {
+					want := tc.reused[turn-1]
+					if got := c.Reused; (want < 0) != !restored(pctx) || want >= 0 && (!c.Matched || got != want) {
+						t.Errorf("turn %d: restored=%v matched=%v reused=%d, want reused %d", turn, restored(pctx), c.Matched, got, want)
+					}
+				}
+				if len(c.Request.Messages) != len(r.Messages) {
+					t.Fatalf("turn %d: request changed", turn)
+				}
+				s.Commit(ctx, r, seg)
+			}
+			if n := b.Count(fakeckpt.OpCreate); n != tc.creates {
+				t.Errorf("creates = %d, want %d", n, tc.creates)
+			}
+			s.Close()
+			checkAccounting(t, k, b)
+			if err := k.Close(); err != nil || b.Live() != 0 {
+				t.Fatalf("close %v live %d", err, b.Live())
+			}
+		})
+	}
+}
+
+func TestTailDue(t *testing.T) {
+	for _, tc := range []struct {
+		every int
+		due   string // commits 1..7
+	}{{0, "yyyyyyy"}, {1, "yyyyyyy"}, {2, "ynynyny"}, {3, "ynnynny"}, {-1, "nnnnnnn"}} {
+		got := ""
+		for n := 1; n <= 7; n++ {
+			got += map[bool]string{true: "y", false: "n"}[tailDue(tc.every, n)]
+		}
+		if got != tc.due {
+			t.Errorf("every=%d: %s, want %s", tc.every, got, tc.due)
+		}
+	}
+}
